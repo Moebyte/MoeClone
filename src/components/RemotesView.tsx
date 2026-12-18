@@ -85,7 +85,7 @@ const QUICK_PRESETS: QuickPreset[] = [
       {
         key: "url",
         label: "NAS WebDAV 地址",
-        placeholder: "http://192.168.1.100:5005 或 https://nas.example.com:5006",
+        placeholder: "http://nas.local:5005 或 https://nas.example.com:5006",
         required: true,
       },
       { key: "user", label: "NAS 账号", placeholder: "用户名", required: true },
@@ -196,11 +196,11 @@ const QUICK_PRESETS: QuickPreset[] = [
     subtitle: "Linux VPS、群晖 SSH、开发机文件挂载",
     rcloneType: "sftp",
     fields: [
-      { key: "host", label: "主机地址", placeholder: "192.168.1.100 或 example.com", required: true },
+      { key: "host", label: "主机地址", placeholder: "nas.local 或 server.example.com", required: true },
       { key: "port", label: "端口", defaultValue: "22", placeholder: "22" },
       { key: "user", label: "用户名", placeholder: "root", required: true },
       { key: "pass", label: "密码（若用密钥可留空）", password: true },
-      { key: "key_file", label: "私钥路径（可选）", placeholder: "C:\\Users\\xxx\\.ssh\\id_ed25519" },
+      { key: "key_file", label: "私钥路径（可选）", placeholder: "%USERPROFILE%\\.ssh\\id_ed25519" },
     ],
   },
   {
@@ -209,7 +209,7 @@ const QUICK_PRESETS: QuickPreset[] = [
     subtitle: "Windows 共享、Samba、局域网 NAS",
     rcloneType: "smb",
     fields: [
-      { key: "host", label: "主机地址", placeholder: "192.168.1.10", required: true },
+      { key: "host", label: "主机地址", placeholder: "nas.local 或主机名", required: true },
       { key: "user", label: "用户名", placeholder: "guest 或用户名" },
       { key: "pass", label: "密码", password: true },
     ],
