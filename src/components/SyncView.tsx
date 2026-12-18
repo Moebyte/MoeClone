@@ -1,14 +1,19 @@
 import React, { useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
+  ArrowDownToLine,
+  ArrowLeftRight,
+  ArrowUpFromLine,
   CheckCircle2,
   Clock,
+  Cloud,
   Edit3,
   Eye,
   FolderSync,
   Play,
   Plus,
   RefreshCw,
+  RotateCcw,
   ShieldCheck,
   Square,
   Trash2,
@@ -18,6 +23,7 @@ import type {
   AppConfig,
   EngineOverview,
   RemoteEntry,
+  SyncDirection,
   SyncJob,
   SyncJobRuntimeState,
 } from "../types";
@@ -36,12 +42,57 @@ interface Props {
 
 const DEFAULT_EXCLUDES = ["~$*", "*.tmp", "Thumbs.db", ".DS_Store"];
 
-function createDefaultSyncJob(remoteName: string): SyncJob {
+const DIRECTION_META: Record<
+  SyncDirection,
+  {
+    label: string;
+    short: string;
+    desc: string;
+    badge: string;
+    icon: React.FC<{ className?: string }>;
+  }
+> = {
+  upload: {
+    label: "本地 → 云端（上传）",
+    short: "本地 → 云端",
+    desc: "以本地为主，将新增和修改自动上传到云端",
+    badge: "bg-blue-500/12 text-blue-600 dark:text-blue-400",
+    icon: ArrowUpFromLine,
+  },
+  download: {
+    label: "云端 → 本地（下载）",
+    short: "云端 → 本地",
+    desc: "云端文件更全时，从云端拉取补全或镜像到本地",
+    badge: "bg-cyan-500/12 text-cyan-700 dark:text-cyan-300",
+    icon: ArrowDownToLine,
+  },
+  bisync: {
+    label: "双向同步（本地 ⇄ 云端）",
+    short: "双向 ⇄",
+    desc: "多台设备共同修改，自动合并较新版本并保留冲突副本",
+    badge: "bg-purple-500/12 text-purple-700 dark:text-purple-300",
+    icon: ArrowLeftRight,
+  },
+  cloud_to_cloud: {
+    label: "云端 → 云端（跨盘同步）",
+    short: "跨云同步",
+    desc: "将 A 云盘自动异地备份或迁移到 B 云盘 / NAS",
+    badge: "bg-amber-500/15 text-amber-700 dark:text-amber-300",
+    icon: Cloud,
+  },
+};
+
+function createDefaultSyncJob(remotes: RemoteEntry[]): SyncJob {
+  const first = remotes[0]?.name || "";
+  const second = remotes[1]?.name || first;
   return {
     id: `sync_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
     name: "",
+    direction: "upload",
     localPath: "",
-    remoteName,
+    sourceRemoteName: first,
+    sourceRemotePath: "",
+    remoteName: second,
     remotePath: "",
     mode: "sync",
     backupDeleted: true,
@@ -64,6 +115,21 @@ function scheduleLabel(job: SyncJob): string {
     return `每天 ${job.dailyTime}`;
   }
   return "仅手动执行";
+}
+
+function formatRouteLine(job: SyncJob): string {
+  const dst = `${job.remoteName}:${job.remotePath || "/"}`;
+  if (job.direction === "download") {
+    return `${dst} → ${job.localPath}`;
+  }
+  if (job.direction === "bisync") {
+    return `${job.localPath} ⇄ ${dst}`;
+  }
+  if (job.direction === "cloud_to_cloud") {
+    const src = `${job.sourceRemoteName}:${job.sourceRemotePath || "/"}`;
+    return `${src} → ${dst}`;
+  }
+  return `${job.localPath} → ${dst}`;
 }
 
 export const SyncView: React.FC<Props> = ({
@@ -89,14 +155,19 @@ export const SyncView: React.FC<Props> = ({
   }, [syncStates]);
 
   const openCreateModal = () => {
-    const j = createDefaultSyncJob(remotes[0]?.name || "");
+    const j = createDefaultSyncJob(remotes);
     setDraft(j);
     setExcludesText(j.excludes.join("\n"));
     setModalOpen(true);
   };
 
   const openEditModal = (job: SyncJob) => {
-    setDraft({ ...job });
+    setDraft({
+      ...job,
+      direction: job.direction || "upload",
+      sourceRemoteName: job.sourceRemoteName || remotes[0]?.name || "",
+      sourceRemotePath: job.sourceRemotePath || "",
+    });
     setExcludesText(job.excludes.join("\n"));
     setModalOpen(true);
   };
@@ -104,7 +175,7 @@ export const SyncView: React.FC<Props> = ({
   const handlePickLocalFolder = async () => {
     if (!draft) return;
     const folder = await invoke<string | null>("pick_folder", {
-      title: "选择要同步上传的本地文件夹",
+      title: "选择本地同步文件夹",
     });
     if (folder) {
       const folderName = folder.split(/[\\/]/).filter(Boolean).pop() || "";
@@ -122,13 +193,20 @@ export const SyncView: React.FC<Props> = ({
       onNotify("请输入同步任务名称", true);
       return;
     }
-    if (!draft.localPath.trim()) {
-      onNotify("请选择本地文件夹路径", true);
-      return;
-    }
-    if (!draft.remoteName.trim()) {
-      onNotify("请先选择目标云盘存储源", true);
-      return;
+    if (draft.direction === "cloud_to_cloud") {
+      if (!draft.sourceRemoteName.trim() || !draft.remoteName.trim()) {
+        onNotify("请选择源云盘与目标云盘存储源", true);
+        return;
+      }
+    } else {
+      if (!draft.localPath.trim()) {
+        onNotify("请选择本地文件夹路径", true);
+        return;
+      }
+      if (!draft.remoteName.trim()) {
+        onNotify("请选择目标云盘存储源", true);
+        return;
+      }
     }
 
     const payload: SyncJob = {
@@ -145,7 +223,11 @@ export const SyncView: React.FC<Props> = ({
       onConfigUpdated(next);
       setModalOpen(false);
       if (runAfter) {
-        await invoke("run_sync_job", { id: payload.id, dryRun: false });
+        await invoke("run_sync_job", {
+          id: payload.id,
+          dryRun: false,
+          forceResync: false,
+        });
         onNotify(`已保存并开始同步「${payload.name}」`);
       } else {
         onNotify(`已保存同步任务「${payload.name}」`);
@@ -158,13 +240,19 @@ export const SyncView: React.FC<Props> = ({
     }
   };
 
-  const handleRun = async (job: SyncJob, dryRun: boolean) => {
+  const handleRun = async (
+    job: SyncJob,
+    dryRun: boolean,
+    forceResync = false,
+  ) => {
     try {
-      await invoke("run_sync_job", { id: job.id, dryRun });
+      await invoke("run_sync_job", { id: job.id, dryRun, forceResync });
       onNotify(
         dryRun
-          ? `正在试运行「${job.name}」（不改动云端文件）…`
-          : `已开始同步「${job.name}」`,
+          ? `正在试运行「${job.name}」（不改动任何文件）…`
+          : forceResync
+            ? `正在重建双向基线并同步「${job.name}」…`
+            : `已开始同步「${job.name}」`,
       );
       await onRefresh();
     } catch (e) {
@@ -217,7 +305,7 @@ export const SyncView: React.FC<Props> = ({
           请先安装 rclone 内核
         </div>
         <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
-          安装内核后即可创建本地文件夹到云端的定时镜像同步任务。
+          安装内核后即可创建上传、下载、双向或跨云定时同步任务。
         </p>
         <button
           type="button"
@@ -235,10 +323,10 @@ export const SyncView: React.FC<Props> = ({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
           <h2 className="text-base font-semibold text-zinc-900 dark:text-zinc-100">
-            文件夹定时同步（Sync / Cron）
+            文件夹定时同步（Sync / Bisync / Cron）
           </h2>
           <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
-            后台定时直传云端，默认开启「历史回收保护」防止误删覆盖
+            支持本地上传、云端拉取、双向合并与跨云异地备份，带历史回收与冲突副本保护
           </p>
         </div>
         <button
@@ -263,13 +351,13 @@ export const SyncView: React.FC<Props> = ({
             还没有配置定时同步任务
           </div>
           <p className="mt-1.5 max-w-md text-[13px] text-zinc-500 dark:text-zinc-400">
-            支持将本地重要目录（如论文、代码、素材）按固定间隔或每天定时自动同步上传至 123云盘 / NAS / S3 / OneDrive，自带云端回收站防误删。
+            支持单向备份上传、云端更全时拉回本地、多设备双向同步（bisync）以及跨网盘异地灾备。
           </p>
           <button
             type="button"
             onClick={openCreateModal}
             style={{ backgroundColor: accentColor }}
-            className="mt-5 inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-[13px] font-medium text-white hover:opacity-90 cursor-pointer"
+            className="mt-5 inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-4 py-2 text-[13px] font-medium text-white hover:opacity-90 cursor-pointer"
           >
             <Plus className="h-4 w-4" />
             新建第一个同步任务
@@ -280,6 +368,10 @@ export const SyncView: React.FC<Props> = ({
           {config.syncJobs.map((job) => {
             const st = stateMap.get(job.id);
             const isRunning = st?.status === "running";
+            const dirKey: SyncDirection = job.direction || "upload";
+            const dirMeta = DIRECTION_META[dirKey] || DIRECTION_META.upload;
+            const DirIcon = dirMeta.icon;
+
             return (
               <div key={job.id} className={`${cardCls} px-4 py-4 space-y-2.5`}>
                 <div className="flex items-start justify-between gap-4">
@@ -289,18 +381,28 @@ export const SyncView: React.FC<Props> = ({
                         {job.name}
                       </span>
                       <span
-                        className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
-                          job.mode === "sync"
-                            ? "bg-blue-500/12 text-blue-600 dark:text-blue-400"
-                            : "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300"
-                        }`}
+                        className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${dirMeta.badge}`}
                       >
-                        {job.mode === "sync" ? "镜像同步 (sync)" : "增量上传 (copy)"}
+                        <DirIcon className="h-3 w-3" />
+                        {dirMeta.short}
                       </span>
-                      {job.mode === "sync" && job.backupDeleted && (
+                      {dirKey !== "bisync" && (
+                        <span className="rounded-full bg-zinc-500/12 px-2 py-0.5 text-[11px] font-medium text-zinc-700 dark:text-zinc-300">
+                          {job.mode === "sync" ? "镜像 sync" : "增量 copy"}
+                        </span>
+                      )}
+                      {dirKey !== "bisync" &&
+                        job.mode === "sync" &&
+                        job.backupDeleted && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                            <ShieldCheck className="h-3 w-3" />
+                            历史回收保护
+                          </span>
+                        )}
+                      {dirKey === "bisync" && (
                         <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
                           <ShieldCheck className="h-3 w-3" />
-                          历史回收保护
+                          冲突保留双本
                         </span>
                       )}
                       <button
@@ -309,7 +411,7 @@ export const SyncView: React.FC<Props> = ({
                         title="点击切换定时调度开关"
                         className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium cursor-pointer ${
                           job.enabled && job.scheduleKind !== "manual"
-                            ? "bg-purple-500/12 text-purple-700 dark:text-purple-300"
+                            ? "bg-blue-500/10 text-blue-700 dark:text-blue-300"
                             : "bg-zinc-500/12 text-zinc-600 dark:text-zinc-400"
                         }`}
                       >
@@ -319,8 +421,7 @@ export const SyncView: React.FC<Props> = ({
                     </div>
 
                     <div className="mt-1.5 truncate font-mono text-xs text-zinc-600 dark:text-zinc-400">
-                      {job.localPath} → {job.remoteName}:
-                      {job.remotePath || "/"}
+                      {formatRouteLine(job)}
                     </div>
                   </div>
 
@@ -329,18 +430,28 @@ export const SyncView: React.FC<Props> = ({
                       <button
                         type="button"
                         onClick={() => void handleStop(job)}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-500/20 cursor-pointer"
+                        className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-500/20 cursor-pointer"
                       >
                         <Square className="h-3 w-3" />
                         停止
                       </button>
                     ) : (
                       <>
+                        {dirKey === "bisync" && (
+                          <button
+                            type="button"
+                            title="重建双向基线 (--resync)，在更改目录或过滤规则后使用"
+                            onClick={() => void handleRun(job, false, true)}
+                            className="rounded-lg border border-black/10 dark:border-white/10 p-2 text-zinc-600 dark:text-zinc-300 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+                          >
+                            <RotateCcw className="h-3.5 w-3.5" />
+                          </button>
+                        )}
                         <button
                           type="button"
                           title="试运行（Dry-Run，仅预览差异不改动文件）"
                           onClick={() => void handleRun(job, true)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-black/10 dark:border-white/10 px-2.5 py-1.5 text-xs text-zinc-700 dark:text-zinc-200 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+                          className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-black/10 dark:border-white/10 px-2.5 py-1.5 text-xs text-zinc-700 dark:text-zinc-200 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
                         >
                           <Eye className="h-3.5 w-3.5" />
                           试运行
@@ -348,7 +459,7 @@ export const SyncView: React.FC<Props> = ({
                         <button
                           type="button"
                           onClick={() => void handleRun(job, false)}
-                          className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 cursor-pointer"
+                          className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 cursor-pointer"
                         >
                           <Play className="h-3 w-3" />
                           立即同步
@@ -375,7 +486,6 @@ export const SyncView: React.FC<Props> = ({
                   </div>
                 </div>
 
-                {/* Live / Last Run status bar */}
                 {isRunning && (
                   <div className="flex items-center gap-2 rounded-lg bg-blue-500/10 px-3 py-2 text-xs text-blue-700 dark:text-blue-300">
                     <RefreshCw className="h-3.5 w-3.5 shrink-0 animate-spin" />
@@ -412,7 +522,7 @@ export const SyncView: React.FC<Props> = ({
       {/* Create/Edit Sync Job Modal */}
       {modalOpen && draft && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/35 p-4">
-          <div className="flex max-h-[90vh] w-full max-w-lg flex-col rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-zinc-900 shadow-2xl">
+          <div className="flex max-h-[90vh] w-full max-w-xl flex-col rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-zinc-900 shadow-2xl">
             <div className="flex items-center justify-between border-b border-black/[0.06] dark:border-white/[0.08] px-5 py-3.5">
               <span className="text-[15px] font-semibold text-zinc-900 dark:text-zinc-100">
                 {config.syncJobs.some((j) => j.id === draft.id)
@@ -437,39 +547,122 @@ export const SyncView: React.FC<Props> = ({
                   type="text"
                   value={draft.name}
                   onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-                  placeholder="例如：重要文档自动备份"
+                  placeholder="例如：重要文档双向同步"
                   className="w-full rounded-lg border border-black/12 dark:border-white/12 bg-white dark:bg-zinc-950 px-3 py-1.5 outline-none focus:border-blue-500"
                 />
               </div>
 
+              {/* 4 Sync Directions */}
               <div>
-                <label className="mb-1 block font-medium text-zinc-700 dark:text-zinc-200">
-                  本地源文件夹 <span className="text-rose-500">*</span>
+                <label className="mb-1.5 block font-medium text-zinc-700 dark:text-zinc-200">
+                  同步方向
                 </label>
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    value={draft.localPath}
-                    onChange={(e) =>
-                      setDraft({ ...draft, localPath: e.target.value })
-                    }
-                    placeholder="例如：D:\Documents\Work"
-                    className="flex-1 rounded-lg border border-black/12 dark:border-white/12 bg-white dark:bg-zinc-950 px-3 py-1.5 font-mono text-xs outline-none focus:border-blue-500"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => void handlePickLocalFolder()}
-                    className="shrink-0 rounded-lg border border-black/12 dark:border-white/12 px-3 py-1.5 text-xs text-zinc-700 dark:text-zinc-200 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
-                  >
-                    浏览…
-                  </button>
+                <div className="grid grid-cols-2 gap-2">
+                  {(
+                    ["upload", "download", "bisync", "cloud_to_cloud"] as SyncDirection[]
+                  ).map((dir) => {
+                    const meta = DIRECTION_META[dir];
+                    const Icon = meta.icon;
+                    const active = draft.direction === dir;
+                    return (
+                      <button
+                        key={dir}
+                        type="button"
+                        onClick={() => setDraft({ ...draft, direction: dir })}
+                        className={`rounded-xl border p-2.5 text-left transition-colors cursor-pointer ${
+                          active
+                            ? "border-blue-500 bg-blue-500/8"
+                            : "border-black/10 dark:border-white/10 hover:bg-black/5 dark:hover:bg-white/5"
+                        }`}
+                      >
+                        <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                          <Icon className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
+                          {meta.label}
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">
+                          {meta.desc}
+                        </div>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
+
+              {/* Source / Destination paths */}
+              {draft.direction === "cloud_to_cloud" ? (
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="mb-1 block font-medium text-zinc-700 dark:text-zinc-200">
+                      源云盘存储源 <span className="text-rose-500">*</span>
+                    </label>
+                    <select
+                      value={draft.sourceRemoteName}
+                      onChange={(e) =>
+                        setDraft({ ...draft, sourceRemoteName: e.target.value })
+                      }
+                      className="w-full rounded-lg border border-black/12 dark:border-white/12 bg-white dark:bg-zinc-950 px-3 py-1.5 text-xs outline-none focus:border-blue-500"
+                    >
+                      <option value="">请选择…</option>
+                      {remotes.map((r) => (
+                        <option key={r.name} value={r.name}>
+                          {r.name} ({r.remoteType})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="mb-1 block font-medium text-zinc-700 dark:text-zinc-200">
+                      源云盘子路径
+                    </label>
+                    <input
+                      type="text"
+                      value={draft.sourceRemotePath}
+                      onChange={(e) =>
+                        setDraft({ ...draft, sourceRemotePath: e.target.value })
+                      }
+                      placeholder="留空为根目录，如 Docs"
+                      className="w-full rounded-lg border border-black/12 dark:border-white/12 bg-white dark:bg-zinc-950 px-3 py-1.5 font-mono text-xs outline-none focus:border-blue-500"
+                    />
+                  </div>
+                </div>
+              ) : (
+                <div>
+                  <label className="mb-1 block font-medium text-zinc-700 dark:text-zinc-200">
+                    {draft.direction === "download"
+                      ? "本地目标文件夹"
+                      : draft.direction === "bisync"
+                        ? "本地同步文件夹"
+                        : "本地源文件夹"}{" "}
+                    <span className="text-rose-500">*</span>
+                  </label>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={draft.localPath}
+                      onChange={(e) =>
+                        setDraft({ ...draft, localPath: e.target.value })
+                      }
+                      placeholder="例如：D:\Documents\Work"
+                      className="flex-1 rounded-lg border border-black/12 dark:border-white/12 bg-white dark:bg-zinc-950 px-3 py-1.5 font-mono text-xs outline-none focus:border-blue-500"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => void handlePickLocalFolder()}
+                      className="shrink-0 whitespace-nowrap rounded-lg border border-black/12 dark:border-white/12 px-3 py-1.5 text-xs text-zinc-700 dark:text-zinc-200 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+                    >
+                      浏览…
+                    </button>
+                  </div>
+                </div>
+              )}
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="mb-1 block font-medium text-zinc-700 dark:text-zinc-200">
-                    目标云盘存储源 <span className="text-rose-500">*</span>
+                    {draft.direction === "download"
+                      ? "源云盘存储源"
+                      : "目标云盘存储源"}{" "}
+                    <span className="text-rose-500">*</span>
                   </label>
                   <select
                     value={draft.remoteName}
@@ -488,7 +681,7 @@ export const SyncView: React.FC<Props> = ({
                 </div>
                 <div>
                   <label className="mb-1 block font-medium text-zinc-700 dark:text-zinc-200">
-                    云端目标子路径
+                    云端路径
                   </label>
                   <input
                     type="text"
@@ -502,63 +695,74 @@ export const SyncView: React.FC<Props> = ({
                 </div>
               </div>
 
-              {/* Sync mode */}
-              <div>
-                <label className="mb-1.5 block font-medium text-zinc-700 dark:text-zinc-200">
-                  同步模式
-                </label>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setDraft({ ...draft, mode: "sync" })}
-                    className={`rounded-xl border p-2.5 text-left cursor-pointer ${
-                      draft.mode === "sync"
-                        ? "border-blue-500 bg-blue-500/8"
-                        : "border-black/10 dark:border-white/10"
-                    }`}
-                  >
-                    <div className="font-semibold text-xs">
-                      镜像同步（sync，推荐）
-                    </div>
-                    <div className="mt-0.5 text-[11px] text-zinc-500">
-                      云端与本地严格一致，配合下方回收保护不丢旧版
-                    </div>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setDraft({ ...draft, mode: "copy" })}
-                    className={`rounded-xl border p-2.5 text-left cursor-pointer ${
-                      draft.mode === "copy"
-                        ? "border-blue-500 bg-blue-500/8"
-                        : "border-black/10 dark:border-white/10"
-                    }`}
-                  >
-                    <div className="font-semibold text-xs">
-                      单向增量（copy）
-                    </div>
-                    <div className="mt-0.5 text-[11px] text-zinc-500">
-                      只上传新增和修改文件，绝不移除云端已有文件
-                    </div>
-                  </button>
+              {/* Sync mode (for upload / download / cloud_to_cloud) OR bisync notice */}
+              {draft.direction === "bisync" ? (
+                <div className="rounded-xl border border-purple-500/25 bg-purple-500/8 px-3.5 py-2.5 text-xs leading-relaxed text-purple-800 dark:text-purple-200">
+                  <span className="font-semibold">双向同步保护机制：</span>
+                  首次运行会自动建立双端基线（<code>--resync</code>），两边缺失文件互为补全；后续增量双向同步时，若同一文件两端均被修改，将保留较新版本并把另一份自动存为{" "}
+                  <code>.conflict1</code> 副本，绝不静默丢稿。
                 </div>
-
-                {draft.mode === "sync" && (
-                  <label className="mt-2 inline-flex items-center gap-2 text-xs text-zinc-700 dark:text-zinc-200 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={draft.backupDeleted}
-                      onChange={(e) =>
-                        setDraft({ ...draft, backupDeleted: e.target.checked })
-                      }
-                      className="rounded accent-emerald-600"
-                    />
-                    <span>
-                      开启云端历史回收保护（被删除或覆盖的云端旧文件自动移至{" "}
-                      <span className="font-mono">_同步历史回收/时间戳</span>）
-                    </span>
+              ) : (
+                <div>
+                  <label className="mb-1.5 block font-medium text-zinc-700 dark:text-zinc-200">
+                    同步策略
                   </label>
-                )}
-              </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setDraft({ ...draft, mode: "sync" })}
+                      className={`rounded-xl border p-2.5 text-left cursor-pointer ${
+                        draft.mode === "sync"
+                          ? "border-blue-500 bg-blue-500/8"
+                          : "border-black/10 dark:border-white/10"
+                      }`}
+                    >
+                      <div className="font-semibold text-xs">
+                        镜像同步（sync）
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-zinc-500">
+                        目标端与源端严格一致，配合回收保护不丢旧版
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDraft({ ...draft, mode: "copy" })}
+                      className={`rounded-xl border p-2.5 text-left cursor-pointer ${
+                        draft.mode === "copy"
+                          ? "border-blue-500 bg-blue-500/8"
+                          : "border-black/10 dark:border-white/10"
+                      }`}
+                    >
+                      <div className="font-semibold text-xs">
+                        增量补全（copy，更稳妥）
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-zinc-500">
+                        只传输新增与更新文件，绝不删除目标端多余文件
+                      </div>
+                    </button>
+                  </div>
+
+                  {draft.mode === "sync" && (
+                    <label className="mt-2 inline-flex items-center gap-2 text-xs text-zinc-700 dark:text-zinc-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={draft.backupDeleted}
+                        onChange={(e) =>
+                          setDraft({
+                            ...draft,
+                            backupDeleted: e.target.checked,
+                          })
+                        }
+                        className="rounded accent-emerald-600"
+                      />
+                      <span>
+                        开启历史回收保护（被删除或覆盖的旧文件自动移至{" "}
+                        <span className="font-mono">_同步历史回收/时间戳</span>）
+                      </span>
+                    </label>
+                  )}
+                </div>
+              )}
 
               {/* Cron schedule */}
               <div>
@@ -645,7 +849,7 @@ export const SyncView: React.FC<Props> = ({
               {/* Exclude rules */}
               <div>
                 <label className="mb-1 block font-medium text-zinc-700 dark:text-zinc-200">
-                  排除过滤规则（每行一条，自动跳过 Office 锁文件与临时文件）
+                  排除过滤规则（每行一条）
                 </label>
                 <textarea
                   rows={3}

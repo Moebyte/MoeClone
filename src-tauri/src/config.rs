@@ -97,12 +97,19 @@ impl MountProfile {
 pub struct SyncJob {
     pub id: String,
     pub name: String,
+    #[serde(default = "default_sync_direction")]
+    pub direction: String, // "upload" (本地->云端) | "download" (云端->本地) | "bisync" (双向) | "cloud_to_cloud" (云端->云端)
+    #[serde(default)]
     pub local_path: String,
+    #[serde(default)]
+    pub source_remote_name: String, // 仅 cloud_to_cloud 使用
+    #[serde(default)]
+    pub source_remote_path: String, // 仅 cloud_to_cloud 使用
     pub remote_name: String,
     #[serde(default)]
     pub remote_path: String,
     #[serde(default = "default_sync_mode")]
-    pub mode: String, // "sync" | "copy"
+    pub mode: String, // "sync" | "copy" (bisync 模式下忽略)
     #[serde(default = "default_true")]
     pub backup_deleted: bool,
     #[serde(default = "default_excludes")]
@@ -120,7 +127,20 @@ pub struct SyncJob {
 impl SyncJob {
     pub fn sanitize(&mut self) {
         self.name = self.name.trim().to_string();
+        if !matches!(
+            self.direction.as_str(),
+            "upload" | "download" | "bisync" | "cloud_to_cloud"
+        ) {
+            self.direction = "upload".to_string();
+        }
         self.local_path = self.local_path.trim().to_string();
+        self.source_remote_name = self.source_remote_name.trim().trim_end_matches(':').to_string();
+        self.source_remote_path = self
+            .source_remote_path
+            .trim()
+            .trim_start_matches('/')
+            .trim_end_matches('/')
+            .to_string();
         self.remote_name = self.remote_name.trim().trim_end_matches(':').to_string();
         self.remote_path = self
             .remote_path
@@ -151,6 +171,14 @@ impl SyncJob {
             format!("{}:", self.remote_name)
         } else {
             format!("{}:{}", self.remote_name, self.remote_path)
+        }
+    }
+
+    pub fn source_remote_spec(&self) -> String {
+        if self.source_remote_path.is_empty() {
+            format!("{}:", self.source_remote_name)
+        } else {
+            format!("{}:{}", self.source_remote_name, self.source_remote_path)
         }
     }
 }
@@ -225,6 +253,9 @@ fn default_proxy_mode() -> String {
 }
 fn default_update_repo() -> String {
     "Moebyte/MoeClone".to_string()
+}
+fn default_sync_direction() -> String {
+    "upload".to_string()
 }
 fn default_sync_mode() -> String {
     "sync".to_string()

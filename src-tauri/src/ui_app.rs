@@ -403,8 +403,13 @@ fn run_sync_job(
     state: tauri::State<'_, UiState>,
     id: String,
     dry_run: bool,
+    force_resync: Option<bool>,
 ) -> Result<serde_json::Value, String> {
-    ipc_or_err(&state)?.call(IpcCommand::RunSyncJob { id, dry_run })
+    ipc_or_err(&state)?.call(IpcCommand::RunSyncJob {
+        id,
+        dry_run,
+        force_resync: force_resync.unwrap_or(false),
+    })
 }
 
 #[tauri::command]

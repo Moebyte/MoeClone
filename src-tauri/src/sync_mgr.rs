@@ -1,7 +1,11 @@
-//! Built-in Folder Sync & Cron Scheduler powered by rclone sync/copy.
-//! Supports safe `--backup-dir` protection, interval/daily schedules, dry-run preview, and live progress.
+//! Built-in 4-Direction Folder Sync & Cron Scheduler powered by rclone:
+//! - upload         (Local -> Cloud: sync/copy + cloud --backup-dir)
+//! - download       (Cloud -> Local: sync/copy + local --backup-dir)
+//! - bisync         (Local <-> Cloud: rclone bisync + auto first-run --resync + conflict preservation)
+//! - cloud_to_cloud (Cloud -> Cloud: cross-cloud migration & off-site backup)
 
 use std::collections::HashMap;
+use std::fs;
 use std::io::{BufRead, BufReader};
 use std::os::windows::process::CommandExt;
 use std::path::Path;
@@ -51,7 +55,7 @@ pub struct SyncManager {
     states: Arc<Mutex<HashMap<String, SyncJobRuntimeState>>>,
     running_pids: Arc<Mutex<HashMap<String, u32>>>,
     last_interval_run: Mutex<HashMap<String, Instant>>,
-    last_daily_key: Mutex<HashMap<String, String>>, // job_id -> "YYYY-MM-DD HH:MM"
+    last_daily_key: Mutex<HashMap<String, String>>,
 }
 
 impl SyncManager {
@@ -81,14 +85,33 @@ impl SyncManager {
         cfg: &AppConfig,
         job: SyncJob,
         dry_run: bool,
+        force_resync: bool,
         rclone_mgr: Arc<RcloneManager>,
     ) -> Result<(), String> {
         let rclone_exe = cfg.effective_rclone_path();
         if !rclone_exe.exists() {
             return Err("未找到 rclone 内核，请先在「内核与环境」页安装".to_string());
         }
-        if !Path::new(&job.local_path).exists() {
-            return Err(format!("本地同步目录不存在: {}", job.local_path));
+
+        match job.direction.as_str() {
+            "upload" => {
+                if !Path::new(&job.local_path).exists() {
+                    return Err(format!("本地源目录不存在: {}", job.local_path));
+                }
+            }
+            "download" | "bisync" => {
+                let p = Path::new(&job.local_path);
+                if !p.exists() {
+                    fs::create_dir_all(p)
+                        .map_err(|e| format!("创建本地目标目录失败 ({}): {e}", job.local_path))?;
+                }
+            }
+            "cloud_to_cloud" => {
+                if job.source_remote_name.trim().is_empty() {
+                    return Err("请选择源云盘存储源".to_string());
+                }
+            }
+            _ => {}
         }
 
         {
@@ -108,7 +131,9 @@ impl SyncManager {
             entry.status = "running".to_string();
             entry.dry_run = dry_run;
             entry.live_line = if dry_run {
-                "正在预演比对差异（Dry-Run，不改动云端文件）…".to_string()
+                "正在预演比对差异（Dry-Run，不改动任何文件）…".to_string()
+            } else if job.direction == "bisync" {
+                "正在执行双向同步比对（rclone bisync）…".to_string()
             } else {
                 "正在扫描差异并开始同步…".to_string()
             };
@@ -128,14 +153,111 @@ impl SyncManager {
         thread::Builder::new()
             .name(format!("moeclone-sync-{}", job.id))
             .spawn(move || {
-                let subcmd = if job.mode == "copy" { "copy" } else { "sync" };
                 let remote_dest = job.remote_spec();
                 let mut args = vec![
                     "--config".to_string(),
                     conf_path.to_string_lossy().to_string(),
-                    subcmd.to_string(),
-                    job.local_path.clone(),
-                    remote_dest.clone(),
+                ];
+
+                let mut is_first_bisync = false;
+                let (log_src, log_dst, action_label): (String, String, &str) =
+                    match job.direction.as_str() {
+                        "download" => {
+                            let sub = if job.mode == "copy" { "copy" } else { "sync" };
+                            args.push(sub.to_string());
+                            args.push(remote_dest.clone());
+                            args.push(job.local_path.clone());
+                            if job.mode == "sync" && job.backup_deleted && !dry_run {
+                                let clean_local =
+                                    job.local_path.trim_end_matches(['\\', '/']);
+                                let local_bak =
+                                    format!("{clean_local}_同步历史回收\\{backup_stamp}");
+                                args.push("--backup-dir".to_string());
+                                args.push(local_bak);
+                            }
+                            (remote_dest.clone(), job.local_path.clone(), "云端→本地")
+                        }
+                        "bisync" => {
+                            let workdir = AppConfig::data_dir().join("bisync").join(&job.id);
+                            let _ = fs::create_dir_all(&workdir);
+                            let has_baseline = fs::read_dir(&workdir)
+                                .ok()
+                                .map(|mut it| {
+                                    it.any(|e| {
+                                        e.ok()
+                                            .and_then(|de| de.file_name().into_string().ok())
+                                            .map(|n| n.ends_with(".lst"))
+                                            .unwrap_or(false)
+                                    })
+                                })
+                                .unwrap_or(false);
+
+                            args.push("bisync".to_string());
+                            args.push(job.local_path.clone());
+                            args.push(remote_dest.clone());
+                            args.push("--workdir".to_string());
+                            args.push(workdir.to_string_lossy().to_string());
+                            args.push("--conflict-resolve".to_string());
+                            args.push("newer".to_string());
+                            args.push("--conflict-loser".to_string());
+                            args.push("num".to_string());
+                            args.push("--recover".to_string());
+                            args.push("--create-empty-src-dirs".to_string());
+                            if force_resync || !has_baseline {
+                                is_first_bisync = true;
+                                args.push("--resync".to_string());
+                            }
+                            (job.local_path.clone(), remote_dest.clone(), "双向同步")
+                        }
+                        "cloud_to_cloud" => {
+                            let sub = if job.mode == "copy" { "copy" } else { "sync" };
+                            let src_spec = job.source_remote_spec();
+                            args.push(sub.to_string());
+                            args.push(src_spec.clone());
+                            args.push(remote_dest.clone());
+                            if job.mode == "sync" && job.backup_deleted && !dry_run {
+                                let backup_path = if job.remote_path.is_empty() {
+                                    format!(
+                                        "{}:_MoeClone_SyncHistory/{backup_stamp}",
+                                        job.remote_name
+                                    )
+                                } else {
+                                    format!(
+                                        "{}:{}_同步历史回收/{backup_stamp}",
+                                        job.remote_name, job.remote_path
+                                    )
+                                };
+                                args.push("--backup-dir".to_string());
+                                args.push(backup_path);
+                            }
+                            (src_spec, remote_dest.clone(), "跨云同步")
+                        }
+                        _ => {
+                            // upload (Local -> Cloud)
+                            let sub = if job.mode == "copy" { "copy" } else { "sync" };
+                            args.push(sub.to_string());
+                            args.push(job.local_path.clone());
+                            args.push(remote_dest.clone());
+                            if job.mode == "sync" && job.backup_deleted && !dry_run {
+                                let backup_path = if job.remote_path.is_empty() {
+                                    format!(
+                                        "{}:_MoeClone_SyncHistory/{backup_stamp}",
+                                        job.remote_name
+                                    )
+                                } else {
+                                    format!(
+                                        "{}:{}_同步历史回收/{backup_stamp}",
+                                        job.remote_name, job.remote_path
+                                    )
+                                };
+                                args.push("--backup-dir".to_string());
+                                args.push(backup_path);
+                            }
+                            (job.local_path.clone(), remote_dest.clone(), "本地→云端")
+                        }
+                    };
+
+                args.extend([
                     "--transfers".to_string(),
                     "4".to_string(),
                     "--checkers".to_string(),
@@ -144,20 +266,7 @@ impl SyncManager {
                     "--stats".to_string(),
                     "2s".to_string(),
                     "-v".to_string(),
-                ];
-
-                if job.mode == "sync" && job.backup_deleted && !dry_run {
-                    let backup_path = if job.remote_path.is_empty() {
-                        format!("{}:_MoeClone_SyncHistory/{backup_stamp}", job.remote_name)
-                    } else {
-                        format!(
-                            "{}:{}_同步历史回收/{backup_stamp}",
-                            job.remote_name, job.remote_path
-                        )
-                    };
-                    args.push("--backup-dir".to_string());
-                    args.push(backup_path);
-                }
+                ]);
 
                 for ex in &job.excludes {
                     args.push("--exclude".to_string());
@@ -185,11 +294,12 @@ impl SyncManager {
                 }
 
                 rclone_mgr.push_log(format!(
-                    "[Sync] 开始{}「{}」: {} -> {}",
-                    if dry_run { "试运行" } else { subcmd },
+                    "[Sync] 开始{}{}「{}」: {} -> {}",
+                    if dry_run { "试运行 " } else { "" },
+                    action_label,
                     job.name,
-                    job.local_path,
-                    remote_dest
+                    log_src,
+                    log_dst
                 ));
 
                 let mut child = match cmd.spawn() {
@@ -226,13 +336,18 @@ impl SyncManager {
                         }
                         if trimmed.contains("Copied (") || trimmed.contains("Skipped copy") {
                             copied_count += 1;
-                        } else if trimmed.contains("Deleted") || trimmed.contains("Moved (server-side)") {
+                        } else if trimmed.contains("Deleted")
+                            || trimmed.contains("Moved (server-side)")
+                        {
                             deleted_count += 1;
                         }
                         if trimmed.contains("ERROR") {
                             last_err_line = trimmed.to_string();
                         }
-                        if trimmed.contains("Transferred:") || trimmed.contains("ETA") || trimmed.contains("INFO") {
+                        if trimmed.contains("Transferred:")
+                            || trimmed.contains("ETA")
+                            || trimmed.contains("INFO")
+                        {
                             last_stats_line = trimmed.to_string();
                         }
                         if let Some(s) = states_ref.lock().get_mut(&job.id) {
@@ -248,15 +363,27 @@ impl SyncManager {
                 let finished_at = local_timestamp_display();
 
                 if ok {
-                    let summary = if dry_run {
-                        format!("试运行完成：预计上传 {copied_count} 项，归档/移除 {deleted_count} 项")
-                    } else if copied_count == 0 && deleted_count == 0 {
-                        "云端与本地已完全一致（无需传输）".to_string()
+                    let prefix = if is_first_bisync && !dry_run {
+                        "首次双向基线建立并"
                     } else {
-                        format!("同步完成：上传 {copied_count} 项，归档/移动 {deleted_count} 项")
+                        ""
+                    };
+                    let summary = if dry_run {
+                        format!(
+                            "试运行完成（{action_label}）：预计传输 {copied_count} 项，归档/移除 {deleted_count} 项"
+                        )
+                    } else if copied_count == 0 && deleted_count == 0 {
+                        format!("{prefix}同步完成（{action_label}）：两端已完全一致")
+                    } else {
+                        format!(
+                            "{prefix}同步完成（{action_label}）：传输 {copied_count} 项，归档/移除 {deleted_count} 项"
+                        )
                     };
                     rclone_mgr.push_log(format!("[Sync] 「{}」{summary}", job.name));
-                    if !dry_run && (copied_count > 0 || deleted_count > 0) && rclone_mgr.is_running() {
+                    if !dry_run
+                        && (copied_count > 0 || deleted_count > 0)
+                        && rclone_mgr.is_running()
+                    {
                         let _ = rclone_mgr.refresh_vfs(None);
                     }
                     let mut st = states_ref.lock();
@@ -312,7 +439,6 @@ impl SyncManager {
         }
     }
 
-    /// 定时调度器心跳（由守护进程后台线程每 15-30 秒调用一次）
     pub fn tick_scheduler(&self, cfg: &AppConfig, rclone_mgr: &Arc<RcloneManager>) {
         if !cfg.effective_rclone_path().exists() {
             return;
@@ -334,7 +460,7 @@ impl SyncManager {
                     let map = self.last_interval_run.lock();
                     match map.get(&job.id) {
                         Some(last) => last.elapsed() >= interval,
-                        None => false, // 启动后先登记基准点，等一个周期再自动跑，避免开机瞬间打满带宽
+                        None => false,
                     }
                 }
                 "daily" => {
@@ -348,7 +474,6 @@ impl SyncManager {
                 _ => false,
             };
 
-            // 首次为 interval 任务初始化基准时间
             if job.schedule_kind == "interval" {
                 let mut map = self.last_interval_run.lock();
                 map.entry(job.id.clone()).or_insert_with(Instant::now);
@@ -360,7 +485,7 @@ impl SyncManager {
                         .lock()
                         .insert(job.id.clone(), today_slot.clone());
                 }
-                let _ = self.run_job(cfg, job.clone(), false, rclone_mgr.clone());
+                let _ = self.run_job(cfg, job.clone(), false, false, rclone_mgr.clone());
             }
         }
     }

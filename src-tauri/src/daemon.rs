@@ -582,11 +582,23 @@ impl SharedCore {
                 if job.name.is_empty() {
                     return Err("同步任务名称不能为空".to_string());
                 }
-                if job.local_path.is_empty() {
-                    return Err("请选择本地文件夹路径".to_string());
-                }
-                if job.remote_name.is_empty() {
-                    return Err("请选择目标云盘存储源".to_string());
+                if job.direction == "cloud_to_cloud" {
+                    if job.source_remote_name.is_empty() {
+                        return Err("请选择源云盘存储源".to_string());
+                    }
+                    if job.remote_name.is_empty() {
+                        return Err("请选择目标云盘存储源".to_string());
+                    }
+                    if job.source_remote_spec() == job.remote_spec() {
+                        return Err("源云盘路径和目标云盘路径不能完全相同".to_string());
+                    }
+                } else {
+                    if job.local_path.is_empty() {
+                        return Err("请选择本地文件夹路径".to_string());
+                    }
+                    if job.remote_name.is_empty() {
+                        return Err("请选择目标云盘存储源".to_string());
+                    }
                 }
                 let mut cfg = self.config.write();
                 if let Some(existing) = cfg.sync_jobs.iter_mut().find(|j| j.id == job.id) {
@@ -604,7 +616,11 @@ impl SharedCore {
                 cfg.save()?;
                 serde_json::to_value(cfg.clone()).map_err(|e| e.to_string())
             }
-            IpcCommand::RunSyncJob { id, dry_run } => {
+            IpcCommand::RunSyncJob {
+                id,
+                dry_run,
+                force_resync,
+            } => {
                 let cfg = self.config.read().clone();
                 let job = cfg
                     .sync_jobs
@@ -613,7 +629,7 @@ impl SharedCore {
                     .cloned()
                     .ok_or_else(|| "找不到指定的同步任务".to_string())?;
                 self.sync_mgr
-                    .run_job(&cfg, job, dry_run, self.rclone.clone())?;
+                    .run_job(&cfg, job, dry_run, force_resync, self.rclone.clone())?;
                 Ok(json!({ "started": true }))
             }
             IpcCommand::StopSyncJob(id) => {

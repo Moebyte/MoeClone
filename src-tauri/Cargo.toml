@@ -1,6 +1,6 @@
 [package]
 name = "moeclone"
-version = "0.2.1"
+version = "0.3.0"
 description = "Lightweight Rust + Tauri v2 + rclone native cloud drive mounter for Windows 10/11"
 authors = ["Moebyte"]
 edition = "2021"

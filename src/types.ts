@@ -16,10 +16,15 @@ export interface MountProfile {
   networkMode: boolean;
 }
 
+export type SyncDirection = "upload" | "download" | "bisync" | "cloud_to_cloud";
+
 export interface SyncJob {
   id: string;
   name: string;
+  direction: SyncDirection;
   localPath: string;
+  sourceRemoteName: string;
+  sourceRemotePath: string;
   remoteName: string;
   remotePath: string;
   mode: "sync" | "copy";

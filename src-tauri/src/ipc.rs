@@ -85,6 +85,8 @@ pub enum IpcCommand {
     RunSyncJob {
         id: String,
         dry_run: bool,
+        #[serde(default)]
+        force_resync: bool,
     },
     StopSyncJob(String),
     OpenInExplorer(String),

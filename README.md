@@ -12,7 +12,7 @@
   - 内置 **rclone Crypt 零知识透明加密盘向导**（端到端 NaCl 加密文件名与内容，免费平替 Mountain Duck + Cryptomator）；
   - 基于 `rclone config/providers` 动态渲染全部 70+ 协议参数，支持可视化编辑存储源与一键导入/导出 `rclone.conf`。
 - **实时传输与磁盘管理体验**：支持文件级实时传输进度/ETA 抽屉、一键全局限速（`core/bwlimit`）、云盘空间容量进度条（`operations/about`）、一键刷新目录缓存（`vfs/forget`）、三档 VFS 缓存预设、原生 Win32 文件/目录选择框与零磁盘写入的实时内核日志抽屉。
-- **定时文件夹同步（Sync / Cron）**：内置后台定时调度器（支持按固定间隔或每天定时执行 `rclone sync/copy`），支持 Dry-Run 试运行与自动 `--backup-dir` 云端历史回收保护（防误删覆盖），同时自动排除 Office 锁文件。
+- **四向定时同步（Sync / Bisync / Cron）**：支持 **本地 → 云端（上传）**、**云端 → 本地（下载）**、**双向同步（`rclone bisync`，首次自动建基线、冲突自动保留 `.conflict1` 双本）** 与 **云端 → 云端（跨盘迁移/异地备份）**；支持按固定间隔或每天定时执行、Dry-Run 试运行与自动 `--backup-dir` 历史回收保护。
 - **三组件全自动更新（软件 + 内核 + 驱动）**：
   - **MoeClone 本体**：支持应用内一键下载 GitHub Release（自动匹配便携 ZIP 或 NSIS 安装包，支持自定义加速镜像）、严格校验 `SHA256SUMS.txt` 并自动无缝替换重启；
   - **rclone 内核**：免 UAC 托管于用户目录，支持一键下载、SHA256 校验、脏缓存检测、安全热替换并自动恢复挂载、一键回滚上一版；
