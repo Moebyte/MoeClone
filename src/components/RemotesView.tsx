@@ -58,6 +58,42 @@ interface QuickPreset {
 
 const QUICK_PRESETS: QuickPreset[] = [
   {
+    id: "123pan",
+    title: "123云盘 WebDAV",
+    subtitle: "官方 WebDAV 挂载（需在网页端开启应用密码）",
+    rcloneType: "webdav",
+    fixedParams: { vendor: "other" },
+    fields: [
+      {
+        key: "url",
+        label: "WebDAV 地址",
+        defaultValue: "https://webdav.123pan.cn/webdav",
+        placeholder: "https://webdav.123pan.cn/webdav",
+        required: true,
+      },
+      { key: "user", label: "账号（手机号/邮箱）", placeholder: "123云盘账号", required: true },
+      { key: "pass", label: "WebDAV 应用密码", password: true, placeholder: "网页端生成的应用密码（非登录密码）", required: true },
+    ],
+  },
+  {
+    id: "jianguoyun",
+    title: "坚果云 WebDAV",
+    subtitle: "官方 WebDAV 同步与文档挂载",
+    rcloneType: "webdav",
+    fixedParams: { vendor: "other" },
+    fields: [
+      {
+        key: "url",
+        label: "WebDAV 地址",
+        defaultValue: "https://dav.jianguoyun.com/dav/",
+        placeholder: "https://dav.jianguoyun.com/dav/",
+        required: true,
+      },
+      { key: "user", label: "坚果云邮箱", placeholder: "注册邮箱", required: true },
+      { key: "pass", label: "第三方应用密码", password: true, placeholder: "安全选项中生成的应用密码", required: true },
+    ],
+  },
+  {
     id: "alist",
     title: "AList / OpenList",
     subtitle: "聚合夸克/阿里/115/百度网盘的 WebDAV 接口",
@@ -294,6 +330,21 @@ const SECRET_KEYS = new Set([
   "bearer_token",
 ]);
 
+function normalizeUrlScheme(raw: string): string {
+  const s = raw.trim();
+  if (!s || /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(s)) {
+    return s;
+  }
+  const lower = s.toLowerCase();
+  const useHttp =
+    lower.startsWith("localhost") ||
+    lower.startsWith("127.0.0.1") ||
+    lower.includes(":5244") ||
+    lower.includes(":5005") ||
+    lower.includes(":8080");
+  return `${useHttp ? "http" : "https"}://${s}`;
+}
+
 export const RemotesView: React.FC<Props> = ({
   overview,
   remotes,
@@ -430,7 +481,15 @@ export const RemotesView: React.FC<Props> = ({
       if (SECRET_KEYS.has(k) && v.trim() === "") {
         continue; // 保留原加密凭据
       }
-      patch[k] = v.trim();
+      let val = v.trim();
+      if (
+        k === "url" &&
+        (editingRemote.remoteType === "webdav" ||
+          editingRemote.remoteType === "http")
+      ) {
+        val = normalizeUrlScheme(val);
+      }
+      patch[k] = val;
     }
     if (newParamKey.trim() && newParamVal.trim()) {
       patch[newParamKey.trim()] = newParamVal.trim();
@@ -534,7 +593,12 @@ export const RemotesView: React.FC<Props> = ({
 
     const cleanedParams: Record<string, string> = {};
     for (const [k, v] of Object.entries(params)) {
-      if (v.trim() !== "") cleanedParams[k] = v.trim();
+      let val = v.trim();
+      if (val === "") continue;
+      if (k === "url" && (rType === "webdav" || rType === "http")) {
+        val = normalizeUrlScheme(val);
+      }
+      cleanedParams[k] = val;
     }
 
     setSaving(true);
