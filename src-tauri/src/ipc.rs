@@ -6,7 +6,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use crate::config::{AppConfig, MountProfile};
+use crate::app_updater::AppUpdateInstallRequest;
+use crate::config::{AppConfig, MountProfile, SyncJob};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -77,6 +78,15 @@ pub enum IpcCommand {
     CleanupAndQuit {
         delete_configs: bool,
     },
+    InstallAppUpdate(AppUpdateInstallRequest),
+    GetSyncStates,
+    UpsertSyncJob(SyncJob),
+    DeleteSyncJob(String),
+    RunSyncJob {
+        id: String,
+        dry_run: bool,
+    },
+    StopSyncJob(String),
     OpenInExplorer(String),
 }
 

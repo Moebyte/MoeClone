@@ -1,3 +1,4 @@
+mod app_updater;
 mod config;
 mod daemon;
 mod engine_updater;
@@ -5,6 +6,7 @@ mod file_dialog;
 mod ipc;
 mod rclone_mgr;
 mod rclone_rc;
+mod sync_mgr;
 mod theme;
 mod ui_app;
 mod win_tray;

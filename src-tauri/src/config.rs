@@ -94,6 +94,69 @@ impl MountProfile {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct SyncJob {
+    pub id: String,
+    pub name: String,
+    pub local_path: String,
+    pub remote_name: String,
+    #[serde(default)]
+    pub remote_path: String,
+    #[serde(default = "default_sync_mode")]
+    pub mode: String, // "sync" | "copy"
+    #[serde(default = "default_true")]
+    pub backup_deleted: bool,
+    #[serde(default = "default_excludes")]
+    pub excludes: Vec<String>,
+    #[serde(default = "default_schedule_kind")]
+    pub schedule_kind: String, // "manual" | "interval" | "daily"
+    #[serde(default = "default_interval_mins")]
+    pub interval_mins: u32,
+    #[serde(default = "default_daily_time")]
+    pub daily_time: String, // "HH:MM"
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+impl SyncJob {
+    pub fn sanitize(&mut self) {
+        self.name = self.name.trim().to_string();
+        self.local_path = self.local_path.trim().to_string();
+        self.remote_name = self.remote_name.trim().trim_end_matches(':').to_string();
+        self.remote_path = self
+            .remote_path
+            .trim()
+            .trim_start_matches('/')
+            .trim_end_matches('/')
+            .to_string();
+        if !matches!(self.mode.as_str(), "sync" | "copy") {
+            self.mode = "sync".to_string();
+        }
+        if !matches!(self.schedule_kind.as_str(), "manual" | "interval" | "daily") {
+            self.schedule_kind = "manual".to_string();
+        }
+        self.interval_mins = self.interval_mins.clamp(5, 1440);
+        if self.daily_time.trim().len() != 5 || !self.daily_time.contains(':') {
+            self.daily_time = "23:00".to_string();
+        }
+        self.excludes = self
+            .excludes
+            .iter()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+    }
+
+    pub fn remote_spec(&self) -> String {
+        if self.remote_path.is_empty() {
+            format!("{}:", self.remote_name)
+        } else {
+            format!("{}:{}", self.remote_name, self.remote_path)
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AppConfig {
     #[serde(default = "default_theme")]
     pub theme: String, // "system" | "light" | "dark"
@@ -120,7 +183,11 @@ pub struct AppConfig {
     #[serde(default = "default_update_repo")]
     pub update_repo: String,
     #[serde(default)]
+    pub update_mirror: String,
+    #[serde(default)]
     pub mounts: Vec<MountProfile>,
+    #[serde(default)]
+    pub sync_jobs: Vec<SyncJob>,
 }
 
 fn default_true() -> bool {
@@ -159,6 +226,26 @@ fn default_proxy_mode() -> String {
 fn default_update_repo() -> String {
     "Moebyte/MoeClone".to_string()
 }
+fn default_sync_mode() -> String {
+    "sync".to_string()
+}
+fn default_schedule_kind() -> String {
+    "manual".to_string()
+}
+fn default_interval_mins() -> u32 {
+    30
+}
+fn default_daily_time() -> String {
+    "23:00".to_string()
+}
+fn default_excludes() -> Vec<String> {
+    vec![
+        "~$*".to_string(),
+        "*.tmp".to_string(),
+        "Thumbs.db".to_string(),
+        ".DS_Store".to_string(),
+    ]
+}
 
 impl Default for AppConfig {
     fn default() -> Self {
@@ -175,7 +262,9 @@ impl Default for AppConfig {
             proxy_mode: default_proxy_mode(),
             custom_proxy_url: String::new(),
             update_repo: default_update_repo(),
+            update_mirror: String::new(),
             mounts: Vec::new(),
+            sync_jobs: Vec::new(),
         }
     }
 }
@@ -200,8 +289,12 @@ impl AppConfig {
         if self.update_repo.trim().is_empty() {
             self.update_repo = default_update_repo();
         }
+        self.update_mirror = self.update_mirror.trim().to_string();
         for m in &mut self.mounts {
             m.sanitize();
+        }
+        for j in &mut self.sync_jobs {
+            j.sanitize();
         }
     }
 

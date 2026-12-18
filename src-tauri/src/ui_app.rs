@@ -9,7 +9,8 @@ use std::process::Command;
 use serde::Serialize;
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
-use crate::config::{AppConfig, MountProfile};
+use crate::app_updater::AppUpdateInstallRequest;
+use crate::config::{AppConfig, MountProfile, SyncJob};
 use crate::file_dialog;
 use crate::ipc::{IpcClient, IpcCommand};
 use crate::theme::{self, SystemTheme};
@@ -369,6 +370,52 @@ fn cleanup_and_quit(
 }
 
 #[tauri::command]
+fn install_release_update(
+    state: tauri::State<'_, UiState>,
+    request: AppUpdateInstallRequest,
+) -> Result<serde_json::Value, String> {
+    ipc_or_err(&state)?.call(IpcCommand::InstallAppUpdate(request))
+}
+
+#[tauri::command]
+fn get_sync_states(state: tauri::State<'_, UiState>) -> Result<serde_json::Value, String> {
+    ipc_or_err(&state)?.call(IpcCommand::GetSyncStates)
+}
+
+#[tauri::command]
+fn upsert_sync_job(
+    state: tauri::State<'_, UiState>,
+    job: SyncJob,
+) -> Result<serde_json::Value, String> {
+    ipc_or_err(&state)?.call(IpcCommand::UpsertSyncJob(job))
+}
+
+#[tauri::command]
+fn delete_sync_job(
+    state: tauri::State<'_, UiState>,
+    id: String,
+) -> Result<serde_json::Value, String> {
+    ipc_or_err(&state)?.call(IpcCommand::DeleteSyncJob(id))
+}
+
+#[tauri::command]
+fn run_sync_job(
+    state: tauri::State<'_, UiState>,
+    id: String,
+    dry_run: bool,
+) -> Result<serde_json::Value, String> {
+    ipc_or_err(&state)?.call(IpcCommand::RunSyncJob { id, dry_run })
+}
+
+#[tauri::command]
+fn stop_sync_job(
+    state: tauri::State<'_, UiState>,
+    id: String,
+) -> Result<serde_json::Value, String> {
+    ipc_or_err(&state)?.call(IpcCommand::StopSyncJob(id))
+}
+
+#[tauri::command]
 fn open_in_explorer(
     state: tauri::State<'_, UiState>,
     path: String,
@@ -463,6 +510,12 @@ pub fn run_ui(
             uninstall_winfsp,
             get_storage_breakdown,
             cleanup_and_quit,
+            install_release_update,
+            get_sync_states,
+            upsert_sync_job,
+            delete_sync_job,
+            run_sync_job,
+            stop_sync_job,
             open_in_explorer,
             open_external_url,
         ])

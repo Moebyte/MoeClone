@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import {
   Cloud,
   Cpu,
+  FolderSync,
   HardDrive,
   Info,
   Sliders,
@@ -15,16 +16,18 @@ import {
   type MountRuntimeState,
   type RemoteEntry,
   type RuntimeInfo,
+  type SyncJobRuntimeState,
   type SystemTheme,
 } from "./types";
 import { MoeCloneIcon, MoeCloneWordmark } from "./components/BrandLogos";
 import { MountsView } from "./components/MountsView";
+import { SyncView } from "./components/SyncView";
 import { RemotesView } from "./components/RemotesView";
 import { EngineView } from "./components/EngineView";
 import { SettingsView } from "./components/SettingsView";
 import { AboutPage } from "./components/AboutPage";
 
-type NavTab = "mounts" | "remotes" | "engine" | "settings" | "about";
+type NavTab = "mounts" | "sync" | "remotes" | "engine" | "settings" | "about";
 
 interface Toast {
   id: number;
@@ -43,6 +46,7 @@ export default function App() {
   const [runtime, setRuntime] = useState<RuntimeInfo | null>(null);
   const [overview, setOverview] = useState<EngineOverview | null>(null);
   const [mountStates, setMountStates] = useState<MountRuntimeState[]>([]);
+  const [syncStates, setSyncStates] = useState<SyncJobRuntimeState[]>([]);
   const [remotes, setRemotes] = useState<RemoteEntry[]>([]);
   const [availableDrives, setAvailableDrives] = useState<string[]>([]);
   const [prefillRemote, setPrefillRemote] = useState<string | null>(null);
@@ -58,13 +62,15 @@ export default function App() {
 
   const refreshLive = useCallback(async () => {
     try {
-      const [ov, states, drives] = await Promise.all([
+      const [ov, states, sStates, drives] = await Promise.all([
         invoke<EngineOverview>("get_engine_overview"),
         invoke<MountRuntimeState[]>("get_mount_states"),
+        invoke<SyncJobRuntimeState[]>("get_sync_states"),
         invoke<string[]>("list_available_drives"),
       ]);
       setOverview(ov);
       setMountStates(states);
+      setSyncStates(sStates);
       setAvailableDrives(drives);
       if (ov.running) {
         try {
@@ -93,6 +99,7 @@ export default function App() {
         setRuntime(rt);
         if (
           ctx.initialTab === "mounts" ||
+          ctx.initialTab === "sync" ||
           ctx.initialTab === "remotes" ||
           ctx.initialTab === "engine" ||
           ctx.initialTab === "settings" ||
@@ -150,6 +157,15 @@ export default function App() {
       label: "挂载盘",
       icon: HardDrive,
       badge: mountStates.filter((s) => s.status === "mounted").length || undefined,
+    },
+    {
+      id: "sync",
+      label: "定时同步",
+      icon: FolderSync,
+      badge:
+        syncStates.filter((s) => s.status === "running").length > 0
+          ? "同步中"
+          : config?.syncJobs.length || undefined,
     },
     {
       id: "remotes",
@@ -277,6 +293,19 @@ export default function App() {
                 onNotify={notify}
                 prefillRemote={prefillRemote}
                 onClearPrefill={() => setPrefillRemote(null)}
+              />
+            )}
+            {tab === "sync" && (
+              <SyncView
+                config={config}
+                overview={overview}
+                syncStates={syncStates}
+                remotes={remotes}
+                accentColor={accent}
+                onRefresh={refreshLive}
+                onConfigUpdated={setConfig}
+                onJumpTab={setTab}
+                onNotify={notify}
               />
             )}
             {tab === "remotes" && (

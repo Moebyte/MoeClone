@@ -16,6 +16,32 @@ export interface MountProfile {
   networkMode: boolean;
 }
 
+export interface SyncJob {
+  id: string;
+  name: string;
+  localPath: string;
+  remoteName: string;
+  remotePath: string;
+  mode: "sync" | "copy";
+  backupDeleted: boolean;
+  excludes: string[];
+  scheduleKind: "manual" | "interval" | "daily";
+  intervalMins: number;
+  dailyTime: string;
+  enabled: boolean;
+}
+
+export interface SyncJobRuntimeState {
+  jobId: string;
+  status: "idle" | "running" | "success" | "error";
+  dryRun: boolean;
+  liveLine: string;
+  lastRunAt: string | null;
+  lastSummary: string | null;
+  lastError: string | null;
+  pid: number | null;
+}
+
 export interface AppConfig {
   theme: "system" | "light" | "dark";
   autoStart: boolean;
@@ -29,7 +55,9 @@ export interface AppConfig {
   proxyMode: "system" | "direct" | "custom";
   customProxyUrl: string;
   updateRepo: string;
+  updateMirror: string;
   mounts: MountProfile[];
+  syncJobs: SyncJob[];
 }
 
 export interface SystemTheme {

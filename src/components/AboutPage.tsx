@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import {
   CheckCircle2,
   CloudDownload,
+  Download,
   ExternalLink,
   FolderOpen,
   Github,
@@ -15,9 +16,19 @@ import type { AppConfig, RuntimeInfo } from "../types";
 import { MoebyteBadge, MoeCloneIcon, MoeCloneWordmark } from "./BrandLogos";
 
 interface UpdateResult {
-  status: "idle" | "checking" | "up_to_date" | "available" | "error";
+  status:
+    | "idle"
+    | "checking"
+    | "up_to_date"
+    | "available"
+    | "installing"
+    | "installed"
+    | "error";
   latestVersion?: string;
   releaseUrl?: string;
+  assetName?: string;
+  assetUrl?: string;
+  checksumsUrl?: string;
   notes?: string;
   message?: string;
 }
@@ -55,6 +66,7 @@ export const AboutPage: React.FC<Props> = ({
   const [repoDraft, setRepoDraft] = useState(
     config.updateRepo || "Moebyte/MoeClone",
   );
+  const [mirrorDraft, setMirrorDraft] = useState(config.updateMirror || "");
   const [updateState, setUpdateState] = useState<UpdateResult>({
     status: "idle",
   });
@@ -65,25 +77,32 @@ export const AboutPage: React.FC<Props> = ({
   }, [config.updateRepo]);
 
   useEffect(() => {
+    setMirrorDraft(config.updateMirror || "");
+  }, [config.updateMirror]);
+
+  useEffect(() => {
     if (autoCheckOnMount && !autoCheckedRef.current) {
       autoCheckedRef.current = true;
       void handleCheckUpdate();
     }
   }, [autoCheckOnMount]);
 
-  const currentVersion = runtime?.version || "0.1.0";
+  const currentVersion = runtime?.version || "0.2.0";
   const repoSlug = (config.updateRepo || "Moebyte/MoeClone").trim();
 
   const openUrl = (url: string) => {
     invoke("open_external_url", { url }).catch(console.error);
   };
 
-  const handleSaveRepo = () => {
+  const handleSaveRepoSettings = () => {
     const cleaned = repoDraft
       .trim()
       .replace(/^https?:\/\/github\.com\//i, "")
       .replace(/\/+$/, "");
-    void onUpdate({ updateRepo: cleaned || "Moebyte/MoeClone" });
+    void onUpdate({
+      updateRepo: cleaned || "Moebyte/MoeClone",
+      updateMirror: mirrorDraft.trim(),
+    });
   };
 
   const handleCheckUpdate = async () => {
@@ -99,8 +118,19 @@ export const AboutPage: React.FC<Props> = ({
     }
 
     setUpdateState({ status: "checking" });
+    let rt = runtime;
+    if (!rt) {
+      try {
+        rt = await invoke<RuntimeInfo>("get_runtime_info");
+      } catch {
+        rt = null;
+      }
+    }
+    const activeVer = rt?.version || currentVersion;
+    const isPortable = Boolean(rt?.isPortable);
+
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 8000);
+    const timer = setTimeout(() => controller.abort(), 9000);
 
     try {
       const resp = await fetch(
@@ -126,22 +156,37 @@ export const AboutPage: React.FC<Props> = ({
         });
         return;
       }
-      const data = await resp.json();
-      const tag = String(data.tag_name || data.name || "");
+      const data = (await resp.json()) as {
+        tag_name?: string;
+        name?: string;
+        html_url?: string;
+        body?: string;
+        assets?: { name?: string; browser_download_url?: string }[];
+      };
+      const tag = String(data.tag_name || data.name || "").trim();
       const url = String(
         data.html_url || `https://github.com/${targetRepo}/releases`,
       );
-      if (compareSemver(tag, currentVersion) > 0) {
+      if (compareSemver(tag, activeVer) > 0) {
+        const assets = data.assets || [];
+        const sumsAsset = assets.find((a) => a.name === "SHA256SUMS.txt");
+        const pkgAsset = assets.find((a) => {
+          const n = (a.name || "").toLowerCase();
+          return isPortable ? n.endsWith("_portable.zip") : n.endsWith("-setup.exe");
+        });
         setUpdateState({
           status: "available",
           latestVersion: tag,
           releaseUrl: url,
-          notes: String(data.body || "").slice(0, 240),
+          assetName: pkgAsset?.name,
+          assetUrl: pkgAsset?.browser_download_url,
+          checksumsUrl: sumsAsset?.browser_download_url,
+          notes: String(data.body || "").slice(0, 260),
         });
       } else {
         setUpdateState({
           status: "up_to_date",
-          latestVersion: tag || `v${currentVersion}`,
+          latestVersion: tag || `v${activeVer}`,
           releaseUrl: url,
         });
       }
@@ -151,6 +196,43 @@ export const AboutPage: React.FC<Props> = ({
         status: "error",
         message: `检查更新失败: ${String(e)}`,
       });
+    }
+  };
+
+  const handleInstallUpdate = async () => {
+    if (
+      !updateState.assetName ||
+      !updateState.assetUrl ||
+      !updateState.checksumsUrl
+    ) {
+      return;
+    }
+    setUpdateState((prev) => ({
+      ...prev,
+      status: "installing",
+      message: "正在下载更新包并校验 SHA-256，完成后将自动更新并重启…",
+    }));
+    try {
+      await invoke("install_release_update", {
+        request: {
+          assetName: updateState.assetName,
+          assetUrl: updateState.assetUrl,
+          checksumsUrl: updateState.checksumsUrl,
+          mirrorPrefix: mirrorDraft.trim(),
+          isPortable: Boolean(runtime?.isPortable),
+        },
+      });
+      setUpdateState((prev) => ({
+        ...prev,
+        status: "installed",
+        message: "校验通过！正在优雅退出旧进程并自动应用新版…",
+      }));
+    } catch (e) {
+      setUpdateState((prev) => ({
+        ...prev,
+        status: "error",
+        message: String(e),
+      }));
     }
   };
 
@@ -165,17 +247,15 @@ export const AboutPage: React.FC<Props> = ({
           <div>
             <div className="flex items-center gap-2">
               <MoeCloneWordmark className="text-xl" />
-              <span className="rounded-full bg-blue-500/12 px-2 py-0.5 text-xs font-semibold text-blue-600 dark:text-blue-400">
+              <span className="rounded-full bg-blue-500/12 px-2.5 py-0.5 text-xs font-semibold text-blue-600 dark:text-blue-400">
                 v{currentVersion}
               </span>
-              {runtime?.isPortable && (
-                <span className="rounded-full bg-emerald-500/12 px-2 py-0.5 text-xs font-medium text-emerald-600 dark:text-emerald-400">
-                  便携模式
-                </span>
-              )}
+              <span className="rounded-full bg-emerald-500/12 px-2.5 py-0.5 text-xs font-medium text-emerald-700 dark:text-emerald-300">
+                {runtime?.isPortable ? "便携模式" : "安装模式"}
+              </span>
             </div>
             <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
-              基于 Rust + Tauri v2 + rclone 的 Windows 10/11 轻量原生云盘挂载工具
+              基于 Rust + Tauri v2 + rclone 的 Windows 10/11 轻量原生云盘挂载与定时同步工具
             </p>
           </div>
         </div>
@@ -184,30 +264,30 @@ export const AboutPage: React.FC<Props> = ({
 
       <div className="grid grid-cols-3 gap-3">
         <div className={cardCls}>
-          <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-700 dark:text-zinc-200">
+          <div className="flex items-center gap-1.5 text-[13px] font-semibold text-zinc-800 dark:text-zinc-200">
             <Sparkles className="h-3.5 w-3.5 text-blue-500" />
             零常驻 WebView2
           </div>
-          <p className="mt-1.5 text-[11px] leading-relaxed text-zinc-500 dark:text-zinc-400">
+          <p className="mt-1.5 text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
             关闭界面即彻底释放前端子进程，托盘纯 Rust 守护，闲时极低内存。
           </p>
         </div>
         <div className={cardCls}>
-          <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-700 dark:text-zinc-200">
+          <div className="flex items-center gap-1.5 text-[13px] font-semibold text-zinc-800 dark:text-zinc-200">
             <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" />
-            内核解耦热更新
+            透明加密 & 定时同步
           </div>
-          <p className="mt-1.5 text-[11px] leading-relaxed text-zinc-500 dark:text-zinc-400">
-            单 rclone rcd 托管多盘，支持 SHA256 校验、热替换、回滚与 Job Object 进程回收。
+          <p className="mt-1.5 text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
+            支持 rclone Crypt 零知识加密盘，以及带历史回收保护的定时镜像同步。
           </p>
         </div>
         <div className={cardCls}>
-          <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-700 dark:text-zinc-200">
+          <div className="flex items-center gap-1.5 text-[13px] font-semibold text-zinc-800 dark:text-zinc-200">
             <Heart className="h-3.5 w-3.5 text-rose-500" />
             开源免费零广告
           </div>
-          <p className="mt-1.5 text-[11px] leading-relaxed text-zinc-500 dark:text-zinc-400">
-            支持 WebDAV / SFTP / S3 / OSS / R2 / OneDrive 等 70+ 协议，告别付费订阅。
+          <p className="mt-1.5 text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
+            软件本体、rclone 内核、WinFsp 驱动均支持应用内检查与一键升级。
           </p>
         </div>
       </div>
@@ -215,18 +295,21 @@ export const AboutPage: React.FC<Props> = ({
       <div className={cardCls}>
         <div className="flex items-center justify-between gap-2">
           <div>
-            <div className="text-sm font-semibold text-zinc-800 dark:text-zinc-100">
-              检查 MoeClone 软件更新
+            <div className="text-[15px] font-semibold text-zinc-900 dark:text-zinc-100">
+              检查并一键自动更新 MoeClone
             </div>
             <div className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
-              查询 GitHub Releases 最新客户端版本（rclone 内核更新请在「内核与环境」页操作）
+              自动匹配当前{runtime?.isPortable ? "便携 ZIP" : "NSIS 安装包"}并校验 SHA256SUMS.txt，支持一键无缝升级重启
             </div>
           </div>
           <button
             type="button"
             onClick={() => void handleCheckUpdate()}
-            disabled={updateState.status === "checking"}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-50 cursor-pointer"
+            disabled={
+              updateState.status === "checking" ||
+              updateState.status === "installing"
+            }
+            className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-2 text-[13px] font-medium text-white hover:bg-blue-700 disabled:opacity-50 cursor-pointer"
           >
             <RefreshCw
               className={`h-3.5 w-3.5 ${updateState.status === "checking" ? "animate-spin" : ""}`}
@@ -235,24 +318,34 @@ export const AboutPage: React.FC<Props> = ({
           </button>
         </div>
 
-        <div className="mt-3 flex items-center gap-2">
+        <div className="mt-3 grid grid-cols-2 gap-2">
+          <div className="flex items-center gap-2">
+            <input
+              type="text"
+              value={repoDraft}
+              onChange={(e) => setRepoDraft(e.target.value)}
+              onBlur={handleSaveRepoSettings}
+              placeholder="Moebyte/MoeClone"
+              className="flex-1 rounded-lg border border-black/12 dark:border-white/12 bg-white dark:bg-zinc-950 px-3 py-1.5 text-xs text-zinc-900 dark:text-zinc-100 outline-none focus:border-blue-500"
+            />
+            <button
+              type="button"
+              onClick={() => openUrl(`https://github.com/${repoSlug}`)}
+              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-black/12 dark:border-white/12 px-2.5 py-1.5 text-xs text-zinc-700 dark:text-zinc-200 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+            >
+              <Github className="h-3.5 w-3.5" />
+              GitHub
+              <ExternalLink className="h-3 w-3 opacity-60" />
+            </button>
+          </div>
           <input
             type="text"
-            value={repoDraft}
-            onChange={(e) => setRepoDraft(e.target.value)}
-            onBlur={handleSaveRepo}
-            placeholder="Moebyte/MoeClone"
-            className="flex-1 rounded-lg border border-black/10 dark:border-white/10 bg-white/80 dark:bg-zinc-950/60 px-3 py-1.5 text-xs text-zinc-800 dark:text-zinc-100 outline-none focus:border-blue-500"
+            value={mirrorDraft}
+            onChange={(e) => setMirrorDraft(e.target.value)}
+            onBlur={handleSaveRepoSettings}
+            placeholder="可选加速镜像前缀（如 https://gh-proxy.com）"
+            className="rounded-lg border border-black/12 dark:border-white/12 bg-white dark:bg-zinc-950 px-3 py-1.5 text-xs text-zinc-900 dark:text-zinc-100 outline-none focus:border-blue-500"
           />
-          <button
-            type="button"
-            onClick={() => openUrl(`https://github.com/${repoSlug}`)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-black/10 dark:border-white/10 px-3 py-1.5 text-xs text-zinc-700 dark:text-zinc-200 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
-          >
-            <Github className="h-3.5 w-3.5" />
-            GitHub
-            <ExternalLink className="h-3 w-3 opacity-60" />
-          </button>
         </div>
 
         {updateState.status === "up_to_date" && (
@@ -262,24 +355,52 @@ export const AboutPage: React.FC<Props> = ({
           </div>
         )}
         {updateState.status === "available" && (
-          <div className="mt-3 flex items-center justify-between gap-3 rounded-lg bg-blue-500/10 px-3 py-2 text-xs text-blue-700 dark:text-blue-300">
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-blue-500/25 bg-blue-500/10 px-3.5 py-2.5 text-xs text-blue-800 dark:text-blue-200">
             <div className="flex items-center gap-2">
-              <CloudDownload className="h-4 w-4 shrink-0" />
-              <span>发现新版本 {updateState.latestVersion}</span>
+              <CloudDownload className="h-4 w-4 shrink-0 text-blue-600 dark:text-blue-400" />
+              <div>
+                <div className="font-semibold">
+                  发现新版本 {updateState.latestVersion}
+                </div>
+                {updateState.assetName && (
+                  <div className="mt-0.5 font-mono text-[11px] opacity-80">
+                    匹配更新包：{updateState.assetName}（SHA-256 校验）
+                  </div>
+                )}
+              </div>
             </div>
-            {updateState.releaseUrl && (
-              <button
-                type="button"
-                onClick={() => openUrl(updateState.releaseUrl!)}
-                className="rounded-md bg-blue-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-blue-700 cursor-pointer"
-              >
-                前往下载
-              </button>
-            )}
+            <div className="flex items-center gap-2">
+              {updateState.assetUrl && updateState.checksumsUrl && (
+                <button
+                  type="button"
+                  onClick={() => void handleInstallUpdate()}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 cursor-pointer"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  一键下载并安装
+                </button>
+              )}
+              {updateState.releaseUrl && (
+                <button
+                  type="button"
+                  onClick={() => openUrl(updateState.releaseUrl!)}
+                  className="rounded-lg border border-blue-500/30 px-2.5 py-1.5 text-xs font-medium text-blue-700 dark:text-blue-300 hover:bg-blue-500/10 cursor-pointer"
+                >
+                  Release 页
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+        {(updateState.status === "installing" ||
+          updateState.status === "installed") && (
+          <div className="mt-3 flex items-center gap-2 rounded-lg bg-blue-500/10 px-3 py-2 text-xs text-blue-700 dark:text-blue-300">
+            <RefreshCw className="h-4 w-4 shrink-0 animate-spin" />
+            <span>{updateState.message}</span>
           </div>
         )}
         {updateState.status === "error" && (
-          <div className="mt-3 rounded-lg bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
+          <div className="mt-3 rounded-lg bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-200">
             {updateState.message}
           </div>
         )}
@@ -288,7 +409,7 @@ export const AboutPage: React.FC<Props> = ({
       {runtime && (
         <div className={cardCls}>
           <div className="flex items-center justify-between">
-            <div className="text-xs font-semibold text-zinc-700 dark:text-zinc-200">
+            <div className="text-[13px] font-semibold text-zinc-800 dark:text-zinc-200">
               数据与配置目录
             </div>
             <button
@@ -304,7 +425,7 @@ export const AboutPage: React.FC<Props> = ({
               打开目录
             </button>
           </div>
-          <div className="mt-1.5 break-all font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
+          <div className="mt-1.5 break-all font-mono text-xs text-zinc-500 dark:text-zinc-400">
             {runtime.configPath}
           </div>
         </div>

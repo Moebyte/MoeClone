@@ -36,10 +36,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_RBUTTONUP, WNDCLASSW,
 };
 
+use crate::app_updater;
 use crate::config::AppConfig;
 use crate::engine_updater::EngineUpdater;
 use crate::ipc::{generate_session_token, spawn_ipc_server, IpcCommand, RuntimeInfo};
 use crate::rclone_mgr::RcloneManager;
+use crate::sync_mgr::SyncManager;
 use crate::theme;
 use crate::win_tray::{
     NativeTray, CMD_CHECK_UPDATE, CMD_MOUNT_BASE, CMD_MOUNT_MAX, CMD_OPEN_ABOUT, CMD_OPEN_ENGINE,
@@ -99,7 +101,8 @@ fn acquire_single_instance() -> Option<SingleInstanceGuard> {
 
 struct SharedCore {
     config: RwLock<AppConfig>,
-    rclone: RcloneManager,
+    rclone: Arc<RcloneManager>,
+    sync_mgr: SyncManager,
     updater: EngineUpdater,
     ui_child: Mutex<Option<Child>>,
     daemon_hwnd: AtomicU64,
@@ -543,6 +546,80 @@ impl SharedCore {
                 }
                 Ok(json!({ "cleaned": true }))
             }
+            IpcCommand::InstallAppUpdate(req) => {
+                let (in_prog, queued) = self.rclone.has_dirty_uploads();
+                if in_prog > 0 || queued > 0 {
+                    return Err(format!(
+                        "当前仍有 {} 个挂载盘文件正在上传，请等待同步完成后再更新客户端",
+                        in_prog + queued
+                    ));
+                }
+                let cfg = self.config.read().clone();
+                let res = app_updater::download_verify_and_stage_update(&cfg, &req)?;
+                let hwnd_raw = self.daemon_hwnd.load(Ordering::Relaxed);
+                if hwnd_raw != 0 {
+                    thread::spawn(move || {
+                        thread::sleep(Duration::from_millis(350));
+                        unsafe {
+                            let _ = PostMessageW(
+                                HWND(hwnd_raw as *mut _),
+                                WM_GRACEFUL_QUIT_MSG,
+                                WPARAM(0),
+                                LPARAM(0),
+                            );
+                        }
+                    });
+                }
+                serde_json::to_value(res).map_err(|e| e.to_string())
+            }
+            IpcCommand::GetSyncStates => {
+                let cfg = self.config.read().clone();
+                serde_json::to_value(self.sync_mgr.states_snapshot(&cfg))
+                    .map_err(|e| e.to_string())
+            }
+            IpcCommand::UpsertSyncJob(mut job) => {
+                job.sanitize();
+                if job.name.is_empty() {
+                    return Err("同步任务名称不能为空".to_string());
+                }
+                if job.local_path.is_empty() {
+                    return Err("请选择本地文件夹路径".to_string());
+                }
+                if job.remote_name.is_empty() {
+                    return Err("请选择目标云盘存储源".to_string());
+                }
+                let mut cfg = self.config.write();
+                if let Some(existing) = cfg.sync_jobs.iter_mut().find(|j| j.id == job.id) {
+                    *existing = job;
+                } else {
+                    cfg.sync_jobs.push(job);
+                }
+                cfg.save()?;
+                serde_json::to_value(cfg.clone()).map_err(|e| e.to_string())
+            }
+            IpcCommand::DeleteSyncJob(id) => {
+                let _ = self.sync_mgr.stop_job(&id);
+                let mut cfg = self.config.write();
+                cfg.sync_jobs.retain(|j| j.id != id);
+                cfg.save()?;
+                serde_json::to_value(cfg.clone()).map_err(|e| e.to_string())
+            }
+            IpcCommand::RunSyncJob { id, dry_run } => {
+                let cfg = self.config.read().clone();
+                let job = cfg
+                    .sync_jobs
+                    .iter()
+                    .find(|j| j.id == id)
+                    .cloned()
+                    .ok_or_else(|| "找不到指定的同步任务".to_string())?;
+                self.sync_mgr
+                    .run_job(&cfg, job, dry_run, self.rclone.clone())?;
+                Ok(json!({ "started": true }))
+            }
+            IpcCommand::StopSyncJob(id) => {
+                self.sync_mgr.stop_job(&id)?;
+                Ok(json!({ "stopped": true }))
+            }
             IpcCommand::OpenInExplorer(path) => {
                 let target = if path.len() == 2 && path.ends_with(':') {
                     format!("{path}\\")
@@ -600,7 +677,8 @@ pub fn run_daemon(minimized: bool) {
 
     let core = Arc::new(SharedCore {
         config: RwLock::new(cfg),
-        rclone: RcloneManager::new(),
+        rclone: Arc::new(RcloneManager::new()),
+        sync_mgr: SyncManager::new(),
         updater: EngineUpdater::new(),
         ui_child: Mutex::new(None),
         daemon_hwnd: AtomicU64::new(0),
@@ -613,7 +691,7 @@ pub fn run_daemon(minimized: bool) {
     let _ = core_slot.set(core.clone());
     let _ = GLOBAL_CORE.set(core.clone());
 
-    // 后台线程：开机自动挂载 + 每 15 秒轻量自愈看门狗
+    // 后台线程：开机自动挂载 + 每 15 秒轻量自愈看门狗 & 定时同步调度器
     {
         let core_bg = core.clone();
         thread::Builder::new()
@@ -625,6 +703,7 @@ pub fn run_daemon(minimized: bool) {
                     thread::sleep(Duration::from_secs(15));
                     let cfg_cur = core_bg.config.read().clone();
                     core_bg.rclone.heal_mounts(&cfg_cur, false);
+                    core_bg.sync_mgr.tick_scheduler(&cfg_cur, &core_bg.rclone);
                 }
             })
             .ok();
@@ -692,6 +771,7 @@ pub fn run_daemon(minimized: bool) {
         }
 
         // 退出清理
+        core.sync_mgr.stop_all();
         let _ = core.rclone.stop();
         if let Some(mut ui) = core.ui_child.lock().take() {
             let _ = ui.kill();
