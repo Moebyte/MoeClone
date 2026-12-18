@@ -33,6 +33,17 @@ pub struct ActiveMount {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
+pub struct TransferItem {
+    pub name: String,
+    pub size: i64,
+    pub bytes: i64,
+    pub percentage: i64,
+    pub speed: f64,
+    pub eta: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
 pub struct CoreTransferStats {
     pub bytes: u64,
     pub speed: f64,
@@ -40,6 +51,16 @@ pub struct CoreTransferStats {
     pub errors: u64,
     pub elapsed_time: f64,
     pub transferring_count: usize,
+    pub transferring: Vec<TransferItem>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteQuota {
+    pub total: Option<u64>,
+    pub used: Option<u64>,
+    pub free: Option<u64>,
+    pub trashed: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -158,11 +179,35 @@ impl RcloneRcClient {
 
     pub fn core_stats(&self) -> Result<CoreTransferStats, String> {
         let v = self.post("core/stats", json!({}))?;
-        let transferring_count = v
+        let transferring: Vec<TransferItem> = v
             .get("transferring")
             .and_then(|a| a.as_array())
-            .map(|a| a.len())
-            .unwrap_or(0);
+            .map(|arr| {
+                arr.iter()
+                    .take(20)
+                    .map(|item| TransferItem {
+                        name: item
+                            .get("name")
+                            .and_then(|s| s.as_str())
+                            .unwrap_or_default()
+                            .to_string(),
+                        size: item.get("size").and_then(|x| x.as_i64()).unwrap_or(0),
+                        bytes: item.get("bytes").and_then(|x| x.as_i64()).unwrap_or(0),
+                        percentage: item
+                            .get("percentage")
+                            .and_then(|x| x.as_i64())
+                            .unwrap_or(0),
+                        speed: item
+                            .get("speedAvg")
+                            .or_else(|| item.get("speed"))
+                            .and_then(|x| x.as_f64())
+                            .unwrap_or(0.0),
+                        eta: item.get("eta").and_then(|x| x.as_f64()),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let transferring_count = transferring.len();
         Ok(CoreTransferStats {
             bytes: v.get("bytes").and_then(|x| x.as_u64()).unwrap_or(0),
             speed: v.get("speed").and_then(|x| x.as_f64()).unwrap_or(0.0),
@@ -170,6 +215,47 @@ impl RcloneRcClient {
             errors: v.get("errors").and_then(|x| x.as_u64()).unwrap_or(0),
             elapsed_time: v.get("elapsedTime").and_then(|x| x.as_f64()).unwrap_or(0.0),
             transferring_count,
+            transferring,
+        })
+    }
+
+    pub fn set_bwlimit(&self, rate: &str) -> Result<String, String> {
+        let clean = if rate.trim().is_empty() || rate.eq_ignore_ascii_case("off") {
+            "off"
+        } else {
+            rate.trim()
+        };
+        let v = self.post("core/bwlimit", json!({ "rate": clean }))?;
+        Ok(v.get("rate")
+            .and_then(|s| s.as_str())
+            .unwrap_or(clean)
+            .to_string())
+    }
+
+    pub fn get_bwlimit(&self) -> Result<String, String> {
+        let v = self.post("core/bwlimit", json!({}))?;
+        Ok(v.get("rate")
+            .and_then(|s| s.as_str())
+            .unwrap_or("off")
+            .to_string())
+    }
+
+    pub fn vfs_forget(&self, fs: Option<&str>) -> Result<(), String> {
+        let body = match fs {
+            Some(f) if !f.is_empty() => json!({ "fs": f }),
+            _ => json!({}),
+        };
+        let _ = self.post("vfs/forget", body)?;
+        Ok(())
+    }
+
+    pub fn remote_about(&self, fs: &str) -> Result<RemoteQuota, String> {
+        let v = self.post("operations/about", json!({ "fs": fs }))?;
+        Ok(RemoteQuota {
+            total: v.get("total").and_then(|x| x.as_u64()),
+            used: v.get("used").and_then(|x| x.as_u64()),
+            free: v.get("free").and_then(|x| x.as_u64()),
+            trashed: v.get("trashed").and_then(|x| x.as_u64()),
         })
     }
 

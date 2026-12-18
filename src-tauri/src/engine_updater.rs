@@ -311,7 +311,7 @@ impl EngineUpdater {
         let was_running = mgr.is_running();
         let active_ids = mgr.active_profile_ids(cfg);
 
-        mgr.stop()?;
+        mgr.stop_for_restart()?;
 
         let target = AppConfig::managed_rclone_path();
         let backup = AppConfig::backup_rclone_path();
@@ -358,7 +358,7 @@ impl EngineUpdater {
 
         let was_running = mgr.is_running();
         let active_ids = mgr.active_profile_ids(cfg);
-        mgr.stop()?;
+        mgr.stop_for_restart()?;
 
         let target = AppConfig::managed_rclone_path();
         let tmp_bad = AppConfig::managed_bin_dir().join("rclone.rolledback.exe");

@@ -3,7 +3,10 @@ import { invoke } from "@tauri-apps/api/core";
 import {
   AlertCircle,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   CloudDownload,
+  Copy,
   Cpu,
   Database,
   ExternalLink,
@@ -14,6 +17,7 @@ import {
   RotateCcw,
   ShieldCheck,
   Square,
+  Terminal,
   Trash2,
 } from "lucide-react";
 import {
@@ -42,6 +46,24 @@ export const EngineView: React.FC<Props> = ({
   const [task, setTask] = useState<EngineTaskProgress | null>(null);
   const [taskDismissed, setTaskDismissed] = useState(false);
   const [dirtyConfirmMsg, setDirtyConfirmMsg] = useState<string | null>(null);
+  const [logsOpen, setLogsOpen] = useState(false);
+  const [logs, setLogs] = useState<string[]>([]);
+
+  const loadLogs = async () => {
+    try {
+      const list = await invoke<string[]>("get_engine_logs");
+      setLogs(list);
+    } catch {
+      // ignore
+    }
+  };
+
+  useEffect(() => {
+    if (!logsOpen) return;
+    void loadLogs();
+    const timer = setInterval(() => void loadLogs(), 2000);
+    return () => clearInterval(timer);
+  }, [logsOpen]);
 
   const pollProgress = async () => {
     try {
@@ -649,6 +671,77 @@ export const EngineView: React.FC<Props> = ({
             </button>
           </div>
         </div>
+      </div>
+
+      {/* Live Engine Logs Drawer (Zero-disk ring buffer) */}
+      <div className="rounded-xl border border-black/[0.08] dark:border-white/[0.08] bg-white dark:bg-zinc-900 shadow-2xs overflow-hidden">
+        <button
+          type="button"
+          onClick={() => setLogsOpen((v) => !v)}
+          className="flex w-full items-center justify-between px-4 py-3 text-left hover:bg-black/[0.02] dark:hover:bg-white/[0.03] cursor-pointer"
+        >
+          <div className="flex items-center gap-2.5">
+            <Terminal className="h-4 w-4 text-zinc-500" />
+            <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+              内核实时日志（内存环形缓冲，零磁盘写入）
+            </span>
+          </div>
+          {logsOpen ? (
+            <ChevronUp className="h-4 w-4 text-zinc-400" />
+          ) : (
+            <ChevronDown className="h-4 w-4 text-zinc-400" />
+          )}
+        </button>
+
+        {logsOpen && (
+          <div className="border-t border-black/[0.06] dark:border-white/[0.08] p-4 space-y-2.5">
+            <div className="flex items-center justify-between text-xs text-zinc-500">
+              <span>仅保留最近 300 条核心运行与排错日志</span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void loadLogs()}
+                  className="inline-flex items-center gap-1 rounded-md border border-black/10 dark:border-white/10 px-2 py-1 text-[11px] text-zinc-700 dark:text-zinc-200 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+                >
+                  <RefreshCw className="h-3 w-3" />
+                  刷新
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard.writeText(logs.join("\n"));
+                    onNotify("已复制内核日志到剪贴板");
+                  }}
+                  className="inline-flex items-center gap-1 rounded-md border border-black/10 dark:border-white/10 px-2 py-1 text-[11px] text-zinc-700 dark:text-zinc-200 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+                >
+                  <Copy className="h-3 w-3" />
+                  复制全部
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await invoke("clear_engine_logs").catch(() => {});
+                    setLogs([]);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-md border border-black/10 dark:border-white/10 px-2 py-1 text-[11px] text-zinc-700 dark:text-zinc-200 hover:bg-rose-500/10 hover:text-rose-600 cursor-pointer"
+                >
+                  清空
+                </button>
+              </div>
+            </div>
+            <div className="max-h-56 overflow-y-auto rounded-lg bg-zinc-950 p-3 font-mono text-[11px] leading-relaxed text-zinc-200 select-text">
+              {logs.length === 0 ? (
+                <div className="text-zinc-500">暂无日志输出…</div>
+              ) : (
+                logs.map((line, i) => (
+                  <div key={i} className="break-all">
+                    {line}
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

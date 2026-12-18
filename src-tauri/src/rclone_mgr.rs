@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::net::TcpListener;
@@ -6,6 +6,7 @@ use std::os::windows::io::AsRawHandle;
 use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -22,11 +23,13 @@ use windows::Win32::System::JobObjects::{
 use crate::config::{AppConfig, MountProfile};
 use crate::ipc::generate_session_token;
 use crate::rclone_rc::{
-    ActiveMount, CoreTransferStats, CoreVersionInfo, RcloneRcClient, VfsCacheSummary,
+    ActiveMount, CoreTransferStats, CoreVersionInfo, RcloneRcClient, RemoteQuota, VfsCacheSummary,
 };
 use crate::winfsp::{self, WinFspStatus};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+const MAX_LOG_LINES: usize = 300;
+const QUOTA_TTL: Duration = Duration::from_secs(300);
 
 /// Windows Job Object 守护：只要主守护进程退出或崩溃，系统内核自动终止绑定的 rclone 子进程
 struct JobObjectGuard(HANDLE);
@@ -87,6 +90,7 @@ pub struct MountRuntimeState {
     pub status: String, // "mounted" | "mounting" | "unmounted" | "error"
     pub error: Option<String>,
     pub mounted_on: Option<String>,
+    pub quota: Option<RemoteQuota>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -108,6 +112,7 @@ pub struct EngineOverview {
     pub winfsp: WinFspStatus,
     pub stats: CoreTransferStats,
     pub vfs: VfsCacheSummary,
+    pub bwlimit: String,
     pub active_mounts: Vec<ActiveMount>,
     pub last_error: Option<String>,
 }
@@ -125,8 +130,13 @@ pub struct OAuthTaskState {
 pub struct RcloneManager {
     inner: Mutex<Option<RunningRclone>>,
     mount_states: Mutex<HashMap<String, MountRuntimeState>>,
+    desired_mounted: Mutex<HashSet<String>>,
+    user_stopped: AtomicBool,
     last_error: Mutex<Option<String>>,
     oauth_state: Arc<Mutex<OAuthTaskState>>,
+    logs: Arc<Mutex<VecDeque<String>>>,
+    quotas: Arc<Mutex<HashMap<String, (Instant, Option<RemoteQuota>)>>>,
+    quota_inflight: Arc<Mutex<HashSet<String>>>,
 }
 
 impl RcloneManager {
@@ -134,12 +144,33 @@ impl RcloneManager {
         Self {
             inner: Mutex::new(None),
             mount_states: Mutex::new(HashMap::new()),
+            desired_mounted: Mutex::new(HashSet::new()),
+            user_stopped: AtomicBool::new(false),
             last_error: Mutex::new(None),
             oauth_state: Arc::new(Mutex::new(OAuthTaskState {
                 status: "idle".to_string(),
                 ..Default::default()
             })),
+            logs: Arc::new(Mutex::new(VecDeque::with_capacity(MAX_LOG_LINES))),
+            quotas: Arc::new(Mutex::new(HashMap::new())),
+            quota_inflight: Arc::new(Mutex::new(HashSet::new())),
         }
+    }
+
+    pub fn push_log(&self, line: impl Into<String>) {
+        let mut q = self.logs.lock();
+        if q.len() >= MAX_LOG_LINES {
+            q.pop_front();
+        }
+        q.push_back(line.into());
+    }
+
+    pub fn get_logs(&self) -> Vec<String> {
+        self.logs.lock().iter().cloned().collect()
+    }
+
+    pub fn clear_logs(&self) {
+        self.logs.lock().clear();
     }
 
     pub fn rc_client(&self) -> Result<RcloneRcClient, String> {
@@ -167,6 +198,7 @@ impl RcloneManager {
     }
 
     pub fn start(&self, cfg: &AppConfig) -> Result<CoreVersionInfo, String> {
+        self.user_stopped.store(false, Ordering::Relaxed);
         if self.is_running() {
             if let Ok(rc) = self.rc_client() {
                 if let Ok(ver) = rc.version() {
@@ -197,23 +229,33 @@ impl RcloneManager {
         let user = "moeclone";
         let pass = generate_session_token();
 
+        let mut args = vec![
+            "rcd".to_string(),
+            "--rc-addr".to_string(),
+            format!("127.0.0.1:{port}"),
+            "--rc-user".to_string(),
+            user.to_string(),
+            "--rc-pass".to_string(),
+            pass.clone(),
+            "--config".to_string(),
+            conf_path.to_string_lossy().to_string(),
+            "--cache-dir".to_string(),
+            cache_dir.to_string_lossy().to_string(),
+            "--buffer-size".to_string(),
+            cfg.global_buffer_size.clone(),
+            "--log-level".to_string(),
+            "INFO".to_string(),
+            "--stats".to_string(),
+            "0".to_string(),
+            "--use-mmap".to_string(),
+        ];
+        if !cfg.bwlimit.trim().is_empty() && !cfg.bwlimit.eq_ignore_ascii_case("off") {
+            args.push("--bwlimit".to_string());
+            args.push(cfg.bwlimit.trim().to_string());
+        }
+
         let mut cmd = Command::new(&rclone_exe);
-        cmd.args([
-            "rcd",
-            "--rc-addr",
-            &format!("127.0.0.1:{port}"),
-            "--rc-user",
-            user,
-            "--rc-pass",
-            &pass,
-            "--config",
-            &conf_path.to_string_lossy(),
-            "--cache-dir",
-            &cache_dir.to_string_lossy(),
-            "--buffer-size",
-            &cfg.global_buffer_size,
-            "--use-mmap",
-        ]);
+        cmd.args(&args);
         cmd.env("GOMEMLIMIT", format!("{}MiB", cfg.go_mem_limit_mb));
         if let Some(proxy) = cfg.resolved_proxy_url() {
             cmd.env("HTTP_PROXY", &proxy);
@@ -221,13 +263,35 @@ impl RcloneManager {
         }
         cmd.stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .creation_flags(CREATE_NO_WINDOW);
 
-        let child = cmd
+        let mut child = cmd
             .spawn()
             .map_err(|e| format!("启动 rclone 内核失败: {e}"))?;
         let pid = child.id();
+
+        // 后台采集 rclone stderr 日志到内存环形缓冲区（零磁盘写入）
+        if let Some(stderr) = child.stderr.take() {
+            let logs_ref = self.logs.clone();
+            thread::Builder::new()
+                .name("rclone-stderr".to_string())
+                .spawn(move || {
+                    let reader = BufReader::new(stderr);
+                    for line in reader.lines().map_while(Result::ok) {
+                        let trimmed = line.trim();
+                        if trimmed.is_empty() {
+                            continue;
+                        }
+                        let mut q = logs_ref.lock();
+                        if q.len() >= MAX_LOG_LINES {
+                            q.pop_front();
+                        }
+                        q.push_back(trimmed.to_string());
+                    }
+                })
+                .ok();
+        }
 
         let job = JobObjectGuard::new_kill_on_close();
         if let Some(ref j) = job {
@@ -236,7 +300,6 @@ impl RcloneManager {
 
         let rc = RcloneRcClient::new(port, user, &pass);
 
-        // 等待 rclone rcd 就绪（最多 8 秒）
         let deadline = Instant::now() + Duration::from_secs(8);
         let mut version = None;
         while Instant::now() < deadline {
@@ -248,14 +311,18 @@ impl RcloneManager {
         }
 
         let Some(ver) = version else {
-            let mut c = child;
-            let _ = c.kill();
-            let _ = c.wait();
+            let _ = child.kill();
+            let _ = child.wait();
             let msg = "rclone 内核启动超时，未响应 RC API".to_string();
             *self.last_error.lock() = Some(msg.clone());
+            self.push_log(format!("[MoeClone] {msg}"));
             return Err(msg);
         };
 
+        self.push_log(format!(
+            "[MoeClone] rclone {} 已启动 (PID {}, RC 127.0.0.1:{}, GOMEMLIMIT={}MiB)",
+            ver.version, pid, port, cfg.go_mem_limit_mb
+        ));
         *self.last_error.lock() = None;
         *self.inner.lock() = Some(RunningRclone {
             child,
@@ -272,16 +339,35 @@ impl RcloneManager {
 
     pub fn has_dirty_uploads(&self) -> (u64, u64) {
         if let Ok(rc) = self.rc_client() {
-            if let Ok(vfs) = rc.vfs_stats(None) {
-                return (vfs.uploads_in_progress, vfs.uploads_queued);
+            if let Ok(mounts) = rc.list_mounts() {
+                let mut in_prog = 0u64;
+                let mut queued = 0u64;
+                for m in mounts {
+                    if let Ok(vfs) = rc.vfs_stats(Some(&m.fs)) {
+                        in_prog += vfs.uploads_in_progress;
+                        queued += vfs.uploads_queued;
+                    }
+                }
+                return (in_prog, queued);
             }
         }
         (0, 0)
     }
 
     pub fn stop(&self) -> Result<(), String> {
+        self.user_stopped.store(true, Ordering::Relaxed);
+        self.desired_mounted.lock().clear();
+        self.stop_internal()
+    }
+
+    pub fn stop_for_restart(&self) -> Result<(), String> {
+        self.stop_internal()
+    }
+
+    fn stop_internal(&self) -> Result<(), String> {
         let running = self.inner.lock().take();
         if let Some(mut r) = running {
+            self.push_log("[MoeClone] 正在优雅卸载所有云盘并停止 rclone 内核…");
             let _ = r.rc.unmount_all();
             thread::sleep(Duration::from_millis(250));
             let _ = r.rc.quit();
@@ -299,7 +385,6 @@ impl RcloneManager {
                 let _ = r.child.kill();
                 let _ = r.child.wait();
             }
-            // Drop r._job ensures kernel cleanup of any stray child handles
         }
 
         let mut states = self.mount_states.lock();
@@ -322,13 +407,11 @@ impl RcloneManager {
             self.start(cfg)?;
         }
 
-        // 若挂载目标不是盘符而是本地目录，确保父目录存在且目标空目录不存在（WinFsp 要求目录挂载点不存在，由它创建）
         let mp = profile.mount_point.trim();
         let is_drive_letter = mp.len() == 2 && mp.ends_with(':');
         if !is_drive_letter {
             let p = Path::new(mp);
             if p.exists() {
-                // 如果目录为空，删除它让 WinFsp 创建挂载点；若非空则报错保护数据
                 let is_empty = fs::read_dir(p)
                     .map(|mut it| it.next().is_none())
                     .unwrap_or(false);
@@ -348,24 +431,39 @@ impl RcloneManager {
         let rc = self.rc_client()?;
         match rc.mount(profile) {
             Ok(()) => {
+                self.desired_mounted.lock().insert(profile.id.clone());
                 self.set_mount_state(&profile.id, "mounted", None, None);
+                self.push_log(format!(
+                    "[MoeClone] 已挂载 {} ({}) -> {}",
+                    profile.name,
+                    profile.fs_spec(),
+                    profile.mount_point
+                ));
+                self.trigger_quota_refresh(rc, profile.fs_spec());
                 Ok(())
             }
             Err(e) => {
                 self.set_mount_state(&profile.id, "error", Some(e.clone()), None);
+                self.push_log(format!("[MoeClone] 挂载 {} 失败: {e}", profile.name));
                 Err(e)
             }
         }
     }
 
     pub fn unmount_profile(&self, profile: &MountProfile) -> Result<(), String> {
+        self.desired_mounted.lock().remove(&profile.id);
         let rc = self.rc_client()?;
         rc.unmount(&profile.mount_point)?;
         self.set_mount_state(&profile.id, "unmounted", None, None);
+        self.push_log(format!(
+            "[MoeClone] 已卸载 {} ({})",
+            profile.name, profile.mount_point
+        ));
         Ok(())
     }
 
     pub fn unmount_all(&self) -> Result<(), String> {
+        self.desired_mounted.lock().clear();
         if let Ok(rc) = self.rc_client() {
             rc.unmount_all()?;
         }
@@ -374,7 +472,94 @@ impl RcloneManager {
             st.status = "unmounted".to_string();
             st.mounted_on = None;
         }
+        self.push_log("[MoeClone] 已卸载全部云盘");
         Ok(())
+    }
+
+    pub fn refresh_vfs(&self, fs_spec: Option<&str>) -> Result<(), String> {
+        let rc = self.rc_client()?;
+        if let Some(fs) = fs_spec {
+            rc.vfs_forget(Some(fs))?;
+            self.quotas.lock().remove(fs);
+            self.trigger_quota_refresh(rc, fs.to_string());
+            self.push_log(format!("[MoeClone] 已刷新 {fs} 的目录缓存"));
+        } else {
+            let mounts = rc.list_mounts()?;
+            for m in &mounts {
+                let _ = rc.vfs_forget(Some(&m.fs));
+            }
+            self.quotas.lock().clear();
+            for m in mounts {
+                self.trigger_quota_refresh(rc.clone(), m.fs);
+            }
+            self.push_log("[MoeClone] 已刷新全部挂载盘的目录缓存");
+        }
+        Ok(())
+    }
+
+    pub fn set_bwlimit(&self, rate: &str) -> Result<String, String> {
+        let rc = self.rc_client()?;
+        let applied = rc.set_bwlimit(rate)?;
+        self.push_log(format!("[MoeClone] 实时限速已设为: {applied}"));
+        Ok(applied)
+    }
+
+    /// 休眠唤醒 / 后台心跳自愈：自动拉起崩溃内核并恢复丢失的挂载盘
+    pub fn heal_mounts(&self, cfg: &AppConfig, from_power_resume: bool) {
+        if self.user_stopped.load(Ordering::Relaxed) {
+            return;
+        }
+        let wanted: Vec<String> = self.desired_mounted.lock().iter().cloned().collect();
+        if wanted.is_empty() {
+            return;
+        }
+
+        let running_ok = self
+            .rc_client()
+            .ok()
+            .and_then(|rc| rc.version().ok())
+            .is_some();
+
+        if !running_ok {
+            self.push_log(if from_power_resume {
+                "[MoeClone] 检测到系统唤醒后内核失联，正在自动重启并恢复挂载…"
+            } else {
+                "[MoeClone] 检测到 rclone 内核意外退出，正在自动拉起并恢复挂载…"
+            });
+            let _ = self.stop_internal();
+            if self.start(cfg).is_err() {
+                return;
+            }
+            for id in &wanted {
+                if let Some(p) = cfg.mounts.iter().find(|m| &m.id == id) {
+                    let _ = self.mount_profile(cfg, p);
+                }
+            }
+            return;
+        }
+
+        if let Ok(rc) = self.rc_client() {
+            if from_power_resume {
+                let _ = rc.vfs_forget(None);
+                self.push_log("[MoeClone] 系统从休眠恢复，已自动刷新 VFS 目录缓存");
+            }
+            if let Ok(active) = rc.list_mounts() {
+                for id in &wanted {
+                    if let Some(p) = cfg.mounts.iter().find(|m| &m.id == id) {
+                        let exists = active
+                            .iter()
+                            .any(|a| a.mount_point.eq_ignore_ascii_case(&p.mount_point));
+                        if !exists {
+                            self.push_log(format!(
+                                "[MoeClone] 检测到 {} ({}) 掉盘，正在自动重新挂载…",
+                                p.name, p.mount_point
+                            ));
+                            let _ = self.mount_profile(cfg, p);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     pub fn auto_mount_all(&self, cfg: &AppConfig) {
@@ -417,9 +602,9 @@ impl RcloneManager {
     }
 
     pub fn mount_states_snapshot(&self, cfg: &AppConfig) -> Vec<MountRuntimeState> {
-        let active_mounts = self
-            .rc_client()
-            .ok()
+        let rc_opt = self.rc_client().ok();
+        let active_mounts = rc_opt
+            .as_ref()
             .and_then(|rc| rc.list_mounts().ok())
             .unwrap_or_default();
 
@@ -427,15 +612,18 @@ impl RcloneManager {
         cfg.mounts
             .iter()
             .map(|p| {
+                let fs_key = p.fs_spec();
                 if let Some(am) = active_mounts
                     .iter()
                     .find(|m| m.mount_point.eq_ignore_ascii_case(&p.mount_point))
                 {
+                    let quota = self.cached_quota(&fs_key, rc_opt.as_ref());
                     MountRuntimeState {
                         profile_id: p.id.clone(),
                         status: "mounted".to_string(),
                         error: None,
                         mounted_on: Some(am.mounted_on.clone()),
+                        quota,
                     }
                 } else if let Some(prev) = states.get(&p.id) {
                     if prev.status == "mounted" {
@@ -444,6 +632,7 @@ impl RcloneManager {
                             status: "unmounted".to_string(),
                             error: None,
                             mounted_on: None,
+                            quota: None,
                         }
                     } else {
                         prev.clone()
@@ -454,10 +643,46 @@ impl RcloneManager {
                         status: "unmounted".to_string(),
                         error: None,
                         mounted_on: None,
+                        quota: None,
                     }
                 }
             })
             .collect()
+    }
+
+    fn cached_quota(&self, fs_spec: &str, rc_opt: Option<&RcloneRcClient>) -> Option<RemoteQuota> {
+        let need_fetch = {
+            let map = self.quotas.lock();
+            match map.get(fs_spec) {
+                Some((ts, q)) if ts.elapsed() < QUOTA_TTL => return q.clone(),
+                _ => true,
+            }
+        };
+        if need_fetch {
+            if let Some(rc) = rc_opt {
+                self.trigger_quota_refresh(rc.clone(), fs_spec.to_string());
+            }
+        }
+        self.quotas
+            .lock()
+            .get(fs_spec)
+            .and_then(|(_, q)| q.clone())
+    }
+
+    fn trigger_quota_refresh(&self, rc: RcloneRcClient, fs_spec: String) {
+        {
+            let mut inflight = self.quota_inflight.lock();
+            if !inflight.insert(fs_spec.clone()) {
+                return;
+            }
+        }
+        let quotas = self.quotas.clone();
+        let inflight = self.quota_inflight.clone();
+        thread::spawn(move || {
+            let res = rc.remote_about(&fs_spec).ok();
+            quotas.lock().insert(fs_spec.clone(), (Instant::now(), res));
+            inflight.lock().remove(&fs_spec);
+        });
     }
 
     pub fn overview(&self, cfg: &AppConfig) -> EngineOverview {
@@ -487,16 +712,31 @@ impl RcloneManager {
             }
         };
 
-        let (stats, vfs, active_mounts) = if let Some(rc) = rc_opt {
+        let (stats, vfs, active_mounts, bwlimit) = if let Some(rc) = rc_opt {
             let s = rc.core_stats().unwrap_or_default();
-            let v = rc.vfs_stats(None).unwrap_or_default();
             let m = rc.list_mounts().unwrap_or_default();
-            (s, v, m)
+            let mut v = VfsCacheSummary::default();
+            for mount in &m {
+                if let Ok(one) = rc.vfs_stats(Some(&mount.fs)) {
+                    v.bytes_used += one.bytes_used;
+                    v.files += one.files;
+                    v.uploads_in_progress += one.uploads_in_progress;
+                    v.uploads_queued += one.uploads_queued;
+                    v.errored_uploads += one.errored_uploads;
+                }
+            }
+            let bw = rc.get_bwlimit().unwrap_or_else(|_| "off".to_string());
+            (s, v, m, bw)
         } else {
             (
                 CoreTransferStats::default(),
                 VfsCacheSummary::default(),
                 Vec::new(),
+                if cfg.bwlimit.is_empty() {
+                    "off".to_string()
+                } else {
+                    cfg.bwlimit.clone()
+                },
             )
         };
 
@@ -523,6 +763,7 @@ impl RcloneManager {
             winfsp: winfsp::check_winfsp(),
             stats,
             vfs,
+            bwlimit,
             active_mounts,
             last_error: self.last_error.lock().clone(),
         }
@@ -595,7 +836,11 @@ impl RcloneManager {
                     let reader = BufReader::new(stderr);
                     for line in reader.lines().map_while(Result::ok) {
                         if let Some(idx) = line.find("http://127.0.0.1:") {
-                            let url = line[idx..].split_whitespace().next().unwrap_or("").to_string();
+                            let url = line[idx..]
+                                .split_whitespace()
+                                .next()
+                                .unwrap_or("")
+                                .to_string();
                             if !url.is_empty() {
                                 let mut st = stderr_state.lock();
                                 st.auth_url = Some(url);
@@ -662,16 +907,13 @@ impl RcloneManager {
                 status: status.to_string(),
                 error,
                 mounted_on,
+                quota: None,
             },
         );
     }
 }
 
 fn extract_rclone_token(output: &str) -> Option<String> {
-    // rclone authorize 输出格式:
-    // Paste the following into your remote machine --->
-    // {"access_token":"..."}
-    // <---End paste
     if let Some(start) = output.find("--->") {
         let after = &output[start + 4..];
         let segment = if let Some(end) = after.find("<---") {

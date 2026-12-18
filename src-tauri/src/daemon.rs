@@ -32,7 +32,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetMessageW, GetWindowLongPtrW, MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassW,
     RegisterWindowMessageW, SetForegroundWindow, SetWindowLongPtrW, ShowWindow, TranslateMessage,
     ASFW_ANY, GWLP_USERDATA, IDYES, MB_ICONWARNING, MB_YESNO, MSG, SW_RESTORE, WINDOW_EX_STYLE,
-    WINDOW_STYLE, WM_APP, WM_ENDSESSION, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSW,
+    WINDOW_STYLE, WM_APP, WM_ENDSESSION, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_POWERBROADCAST,
+    WM_RBUTTONUP, WNDCLASSW,
 };
 
 use crate::config::AppConfig;
@@ -42,13 +43,16 @@ use crate::rclone_mgr::RcloneManager;
 use crate::theme;
 use crate::win_tray::{
     NativeTray, CMD_CHECK_UPDATE, CMD_MOUNT_BASE, CMD_MOUNT_MAX, CMD_OPEN_ABOUT, CMD_OPEN_ENGINE,
-    CMD_OPEN_UI, CMD_QUIT, CMD_TOGGLE_AUTOSTART, CMD_UNMOUNT_ALL, WM_TRAY_CALLBACK,
+    CMD_OPEN_UI, CMD_QUIT, CMD_REFRESH_VFS_ALL, CMD_TOGGLE_AUTOSTART, CMD_UNMOUNT_ALL,
+    WM_TRAY_CALLBACK,
 };
 use crate::winfsp;
 
 const DAEMON_CLASS_NAME: PCWSTR = w!("MoeCloneDaemonWindowClass");
 const WM_OPEN_UI_MSG: u32 = WM_APP + 20;
 const WM_GRACEFUL_QUIT_MSG: u32 = WM_APP + 21;
+const PBT_APMRESUMESUSPEND: usize = 0x0007;
+const PBT_APMRESUMEAUTOMATIC: usize = 0x0012;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// 供 NSIS 卸载钩子或脚本调用：优雅卸载云盘、停止 rclone、清理开机自启并关闭运行中的 MoeClone
@@ -100,6 +104,7 @@ struct SharedCore {
     ui_child: Mutex<Option<Child>>,
     daemon_hwnd: AtomicU64,
     cleanup_webview_on_exit: AtomicBool,
+    last_resume_heal: Mutex<Option<Instant>>,
     ipc_port: u16,
     ipc_token: String,
     taskbar_created_msg: u32,
@@ -202,7 +207,7 @@ impl SharedCore {
             IpcCommand::RestartEngine => {
                 let cfg = self.config.read().clone();
                 let active_ids = self.rclone.active_profile_ids(&cfg);
-                self.rclone.stop()?;
+                self.rclone.stop_for_restart()?;
                 let ver = self.rclone.start(&cfg)?;
                 for id in active_ids {
                     if let Some(p) = cfg.mounts.iter().find(|m| m.id == id) {
@@ -236,6 +241,48 @@ impl SharedCore {
             IpcCommand::UnmountAll => {
                 self.rclone.unmount_all()?;
                 Ok(json!({ "unmounted": true }))
+            }
+            IpcCommand::RefreshVfs { profile_id } => {
+                let fs_spec = if let Some(id) = profile_id {
+                    let cfg = self.config.read();
+                    cfg.mounts
+                        .iter()
+                        .find(|m| m.id == id)
+                        .map(|m| m.fs_spec())
+                } else {
+                    None
+                };
+                self.rclone.refresh_vfs(fs_spec.as_deref())?;
+                Ok(json!({ "refreshed": true }))
+            }
+            IpcCommand::SetBwlimit(rate) => {
+                let clean = if rate.trim().is_empty() || rate.eq_ignore_ascii_case("off") {
+                    "off".to_string()
+                } else {
+                    rate.trim().to_string()
+                };
+                let applied = if self.rclone.is_running() {
+                    self.rclone.set_bwlimit(&clean)?
+                } else {
+                    clean.clone()
+                };
+                {
+                    let mut cfg = self.config.write();
+                    cfg.bwlimit = if clean == "off" {
+                        String::new()
+                    } else {
+                        clean
+                    };
+                    let _ = cfg.save();
+                }
+                Ok(json!({ "rate": applied }))
+            }
+            IpcCommand::GetEngineLogs => {
+                serde_json::to_value(self.rclone.get_logs()).map_err(|e| e.to_string())
+            }
+            IpcCommand::ClearEngineLogs => {
+                self.rclone.clear_logs();
+                Ok(json!({ "cleared": true }))
             }
             IpcCommand::UpsertMount(mut profile) => {
                 profile.sanitize();
@@ -346,6 +393,15 @@ impl SharedCore {
                 fs::write(&conf_path, merged)
                     .map_err(|e| format!("写入 rclone.conf 失败: {e}"))?;
                 Ok(json!({ "imported": true }))
+            }
+            IpcCommand::ExportRcloneConf => {
+                let cfg = self.config.read().clone();
+                let conf_path = cfg.effective_rclone_conf_path();
+                let content = fs::read_to_string(&conf_path).unwrap_or_default();
+                Ok(json!({
+                    "path": conf_path.display().to_string(),
+                    "content": content,
+                }))
             }
             IpcCommand::StartOAuth(remote_type) => {
                 let cfg = self.config.read().clone();
@@ -549,6 +605,7 @@ pub fn run_daemon(minimized: bool) {
         ui_child: Mutex::new(None),
         daemon_hwnd: AtomicU64::new(0),
         cleanup_webview_on_exit: AtomicBool::new(false),
+        last_resume_heal: Mutex::new(None),
         ipc_port,
         ipc_token,
         taskbar_created_msg,
@@ -556,13 +613,21 @@ pub fn run_daemon(minimized: bool) {
     let _ = core_slot.set(core.clone());
     let _ = GLOBAL_CORE.set(core.clone());
 
-    // 后台线程按配置自动拉起 rclone 内核并挂载自动挂载盘
+    // 后台线程：开机自动挂载 + 每 15 秒轻量自愈看门狗
     {
         let core_bg = core.clone();
-        thread::spawn(move || {
-            let cfg_snap = core_bg.config.read().clone();
-            core_bg.rclone.auto_mount_all(&cfg_snap);
-        });
+        thread::Builder::new()
+            .name("moeclone-watchdog".to_string())
+            .spawn(move || {
+                let cfg_snap = core_bg.config.read().clone();
+                core_bg.rclone.auto_mount_all(&cfg_snap);
+                loop {
+                    thread::sleep(Duration::from_secs(15));
+                    let cfg_cur = core_bg.config.read().clone();
+                    core_bg.rclone.heal_mounts(&cfg_cur, false);
+                }
+            })
+            .ok();
     }
 
     // 创建隐藏 Win32 消息窗口承载托盘回调
@@ -680,6 +745,30 @@ unsafe extern "system" fn daemon_wnd_proc(
             PostQuitMessage(0);
             return LRESULT(0);
         }
+        WM_POWERBROADCAST => {
+            if wparam.0 == PBT_APMRESUMEAUTOMATIC || wparam.0 == PBT_APMRESUMESUSPEND {
+                let should_trigger = {
+                    let mut last = ctx.core.last_resume_heal.lock();
+                    let ok = last
+                        .map(|t| t.elapsed() > Duration::from_secs(6))
+                        .unwrap_or(true);
+                    if ok {
+                        *last = Some(Instant::now());
+                    }
+                    ok
+                };
+                if should_trigger {
+                    let core = ctx.core.clone();
+                    thread::spawn(move || {
+                        // 等待笔记本唤醒后网卡与 Wi-Fi 恢复
+                        thread::sleep(Duration::from_secs(3));
+                        let cfg = core.config.read().clone();
+                        core.rclone.heal_mounts(&cfg, true);
+                    });
+                }
+            }
+            return LRESULT(1);
+        }
         WM_ENDSESSION => {
             if wparam.0 != 0 {
                 let _ = ctx.core.rclone.stop();
@@ -734,6 +823,12 @@ unsafe fn handle_tray_command(
     match cmd {
         CMD_OPEN_UI => ctx.core.open_ui(Some("mounts"), false),
         CMD_OPEN_ENGINE => ctx.core.open_ui(Some("engine"), false),
+        CMD_REFRESH_VFS_ALL => {
+            let core = ctx.core.clone();
+            thread::spawn(move || {
+                let _ = core.rclone.refresh_vfs(None);
+            });
+        }
         CMD_UNMOUNT_ALL => {
             let core = ctx.core.clone();
             thread::spawn(move || {

@@ -20,6 +20,7 @@ const TRAY_UID: u32 = 0x4D43_4C4E; // "MCLN"
 
 pub const CMD_OPEN_UI: u32 = 1001;
 pub const CMD_OPEN_ENGINE: u32 = 1002;
+pub const CMD_REFRESH_VFS_ALL: u32 = 1008;
 pub const CMD_UNMOUNT_ALL: u32 = 1003;
 pub const CMD_TOGGLE_AUTOSTART: u32 = 1004;
 pub const CMD_CHECK_UPDATE: u32 = 1005;
@@ -146,6 +147,12 @@ impl NativeTray {
                 }
                 if !mounted_ids.is_empty() {
                     let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, PCWSTR::null());
+                    append_str(
+                        hmenu,
+                        MF_STRING,
+                        CMD_REFRESH_VFS_ALL as usize,
+                        "刷新全部目录缓存",
+                    );
                     append_str(hmenu, MF_STRING, CMD_UNMOUNT_ALL as usize, "全部卸载");
                 }
             }

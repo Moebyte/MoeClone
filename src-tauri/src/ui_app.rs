@@ -2,6 +2,7 @@
 //! Closing the window exits this child process completely, freeing 100% of WebView2 RAM!
 
 use std::collections::BTreeMap;
+use std::fs;
 use std::os::windows::process::CommandExt;
 use std::process::Command;
 
@@ -9,6 +10,7 @@ use serde::Serialize;
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
 use crate::config::{AppConfig, MountProfile};
+use crate::file_dialog;
 use crate::ipc::{IpcClient, IpcCommand};
 use crate::theme::{self, SystemTheme};
 use crate::window;
@@ -141,6 +143,32 @@ fn unmount_all(state: tauri::State<'_, UiState>) -> Result<serde_json::Value, St
 }
 
 #[tauri::command]
+fn refresh_vfs(
+    state: tauri::State<'_, UiState>,
+    profile_id: Option<String>,
+) -> Result<serde_json::Value, String> {
+    ipc_or_err(&state)?.call(IpcCommand::RefreshVfs { profile_id })
+}
+
+#[tauri::command]
+fn set_bwlimit(
+    state: tauri::State<'_, UiState>,
+    rate: String,
+) -> Result<serde_json::Value, String> {
+    ipc_or_err(&state)?.call(IpcCommand::SetBwlimit(rate))
+}
+
+#[tauri::command]
+fn get_engine_logs(state: tauri::State<'_, UiState>) -> Result<serde_json::Value, String> {
+    ipc_or_err(&state)?.call(IpcCommand::GetEngineLogs)
+}
+
+#[tauri::command]
+fn clear_engine_logs(state: tauri::State<'_, UiState>) -> Result<serde_json::Value, String> {
+    ipc_or_err(&state)?.call(IpcCommand::ClearEngineLogs)
+}
+
+#[tauri::command]
 fn upsert_mount(
     state: tauri::State<'_, UiState>,
     profile: MountProfile,
@@ -212,6 +240,48 @@ fn import_rclone_conf(
     content: String,
 ) -> Result<serde_json::Value, String> {
     ipc_or_err(&state)?.call(IpcCommand::ImportRcloneConf(content))
+}
+
+#[tauri::command]
+fn export_rclone_conf(state: tauri::State<'_, UiState>) -> Result<serde_json::Value, String> {
+    ipc_or_err(&state)?.call(IpcCommand::ExportRcloneConf)
+}
+
+#[tauri::command]
+fn pick_folder(title: String) -> Option<String> {
+    file_dialog::pick_folder(&title)
+}
+
+#[tauri::command]
+fn pick_file(title: String, filter_name: String, filter_spec: String) -> Option<String> {
+    file_dialog::pick_file(&title, &filter_name, &filter_spec)
+}
+
+#[tauri::command]
+fn read_text_file(path: String) -> Result<String, String> {
+    fs::read_to_string(&path).map_err(|e| format!("读取文件失败: {e}"))
+}
+
+#[tauri::command]
+fn save_rclone_conf_as(state: tauri::State<'_, UiState>) -> Result<Option<String>, String> {
+    let val = ipc_or_err(&state)?.call(IpcCommand::ExportRcloneConf)?;
+    let content = val
+        .get("content")
+        .and_then(|s| s.as_str())
+        .unwrap_or_default();
+    if content.trim().is_empty() {
+        return Err("当前 rclone.conf 为空，暂无可导出的存储源".to_string());
+    }
+    let Some(target) = file_dialog::pick_save_file(
+        "导出 rclone.conf 配置文件",
+        "rclone.conf",
+        "rclone 配置文件 (*.conf)",
+        "*.conf",
+    ) else {
+        return Ok(None);
+    };
+    fs::write(&target, content).map_err(|e| format!("保存导出文件失败: {e}"))?;
+    Ok(Some(target))
 }
 
 #[tauri::command]
@@ -360,6 +430,10 @@ pub fn run_ui(
             mount_profile,
             unmount_profile,
             unmount_all,
+            refresh_vfs,
+            set_bwlimit,
+            get_engine_logs,
+            clear_engine_logs,
             upsert_mount,
             delete_mount,
             list_remotes,
@@ -369,6 +443,11 @@ pub fn run_ui(
             delete_remote,
             test_remote,
             import_rclone_conf,
+            export_rclone_conf,
+            pick_folder,
+            pick_file,
+            read_text_file,
+            save_rclone_conf_as,
             start_oauth,
             get_oauth_status,
             reset_oauth_status,

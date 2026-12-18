@@ -1,6 +1,7 @@
 mod config;
 mod daemon;
 mod engine_updater;
+mod file_dialog;
 mod ipc;
 mod rclone_mgr;
 mod rclone_rc;

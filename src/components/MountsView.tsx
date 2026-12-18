@@ -1,11 +1,15 @@
 import React, { useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
+  Activity,
   AlertTriangle,
   ArrowUpDown,
+  ChevronDown,
+  ChevronUp,
   Database,
   Edit3,
   FolderOpen,
+  Gauge,
   HardDrive,
   Lock,
   Play,
@@ -17,6 +21,7 @@ import {
 } from "lucide-react";
 import {
   formatBytes,
+  formatEta,
   formatSpeed,
   type AppConfig,
   type EngineOverview,
@@ -66,6 +71,15 @@ const PRESET_META: Record<
   },
 };
 
+const BWLIMIT_OPTIONS = [
+  { value: "off", label: "不限速" },
+  { value: "2M", label: "2 MB/s" },
+  { value: "5M", label: "5 MB/s" },
+  { value: "10M", label: "10 MB/s" },
+  { value: "20M", label: "20 MB/s" },
+  { value: "50M", label: "50 MB/s" },
+];
+
 function createDefaultMount(
   remoteName: string,
   availableDrives: string[],
@@ -108,6 +122,8 @@ export const MountsView: React.FC<Props> = ({
   onClearPrefill,
 }) => {
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [refreshingId, setRefreshingId] = useState<string | null>(null);
+  const [transfersOpen, setTransfersOpen] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [draft, setDraft] = useState<MountProfile | null>(null);
   const [mountKind, setMountKind] = useState<"drive" | "folder">("drive");
@@ -130,8 +146,21 @@ export const MountsView: React.FC<Props> = ({
   }, [mountStates]);
 
   const mountedCount = mountStates.filter((s) => s.status === "mounted").length;
+  const transferring = overview?.stats.transferring ?? [];
   const envMissing =
     overview && (!overview.rcloneExists || !overview.winfsp.installed);
+
+  const normalizedBwlimit = useMemo(() => {
+    const raw = (overview?.bwlimit || config.bwlimit || "off").trim();
+    if (!raw || raw.toLowerCase() === "off") return "off";
+    // rclone 可能返回如 "5Mi" 或 "5M"
+    const match = BWLIMIT_OPTIONS.find(
+      (o) =>
+        o.value.toLowerCase() === raw.toLowerCase() ||
+        `${o.value.toLowerCase()}i` === raw.toLowerCase(),
+    );
+    return match ? match.value : raw;
+  }, [overview?.bwlimit, config.bwlimit]);
 
   const openCreateModal = () => {
     const firstRemote = remotes[0]?.name || "";
@@ -170,6 +199,29 @@ export const MountsView: React.FC<Props> = ({
     }
   };
 
+  const handleRefreshVfs = async (profileId: string | null, label: string) => {
+    setRefreshingId(profileId || "__all__");
+    try {
+      await invoke("refresh_vfs", { profileId });
+      onNotify(`已刷新「${label}」的目录缓存与容量信息`);
+      await onRefresh();
+    } catch (e) {
+      onNotify(String(e), true);
+    } finally {
+      setRefreshingId(null);
+    }
+  };
+
+  const handleBwlimitChange = async (rate: string) => {
+    try {
+      await invoke("set_bwlimit", { rate });
+      onNotify(rate === "off" ? "已取消传输限速" : `全局限速已设为 ${rate}/s`);
+      await onRefresh();
+    } catch (e) {
+      onNotify(String(e), true);
+    }
+  };
+
   const handleUnmountAll = async () => {
     setBusyId("__all__");
     try {
@@ -194,6 +246,16 @@ export const MountsView: React.FC<Props> = ({
       onNotify(String(e), true);
     } finally {
       setBusyId(null);
+    }
+  };
+
+  const handlePickMountFolder = async () => {
+    if (!draft) return;
+    const folder = await invoke<string | null>("pick_folder", {
+      title: "选择挂载目标父目录或空目录",
+    });
+    if (folder) {
+      setDraft({ ...draft, mountPoint: folder });
     }
   };
 
@@ -272,7 +334,7 @@ export const MountsView: React.FC<Props> = ({
             <span className="text-xl font-bold text-zinc-900 dark:text-zinc-100">
               {mountedCount}
             </span>
-            <span className="text-xs text-zinc-400">
+            <span className="text-xs text-zinc-500 dark:text-zinc-400">
               / {config.mounts.length} 项配置
             </span>
           </div>
@@ -283,19 +345,32 @@ export const MountsView: React.FC<Props> = ({
             <span>实时传输速率</span>
             <ArrowUpDown className="h-3.5 w-3.5 text-emerald-500" />
           </div>
-          <div className="mt-1 flex items-baseline gap-2">
+          <div className="mt-1 flex items-center justify-between gap-2">
             <span className="text-xl font-bold text-zinc-900 dark:text-zinc-100">
               {formatSpeed(overview?.stats.speed ?? 0)}
             </span>
-            {(overview?.vfs.uploadsInProgress ?? 0) +
-              (overview?.vfs.uploadsQueued ?? 0) >
-              0 && (
-              <span className="text-[11px] font-medium text-amber-600 dark:text-amber-400">
-                {(overview?.vfs.uploadsInProgress ?? 0) +
-                  (overview?.vfs.uploadsQueued ?? 0)}{" "}
-                待写回
-              </span>
-            )}
+            <div className="inline-flex items-center gap-1 rounded-md border border-black/10 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.04] px-1.5 py-0.5 text-[11px]">
+              <Gauge className="h-3 w-3 text-zinc-500" />
+              <select
+                title="一键全局限速"
+                value={normalizedBwlimit}
+                onChange={(e) => void handleBwlimitChange(e.target.value)}
+                className="bg-transparent text-[11px] font-medium text-zinc-700 dark:text-zinc-200 outline-none cursor-pointer"
+              >
+                {!BWLIMIT_OPTIONS.some((o) => o.value === normalizedBwlimit) && (
+                  <option value={normalizedBwlimit}>{normalizedBwlimit}</option>
+                )}
+                {BWLIMIT_OPTIONS.map((opt) => (
+                  <option
+                    key={opt.value}
+                    value={opt.value}
+                    className="bg-white dark:bg-zinc-900"
+                  >
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
         </div>
 
@@ -308,34 +383,127 @@ export const MountsView: React.FC<Props> = ({
             <span className="text-xl font-bold text-zinc-900 dark:text-zinc-100">
               {formatBytes(overview?.cacheDiskBytes ?? 0)}
             </span>
-            <span className="text-xs text-zinc-400">
-              {overview?.vfs.files ? `${overview.vfs.files} 文件` : "按需缓存"}
+            <span className="text-xs text-zinc-500 dark:text-zinc-400">
+              {(overview?.vfs.uploadsInProgress ?? 0) +
+                (overview?.vfs.uploadsQueued ?? 0) >
+              0
+                ? `${
+                    (overview?.vfs.uploadsInProgress ?? 0) +
+                    (overview?.vfs.uploadsQueued ?? 0)
+                  } 待写回`
+                : overview?.vfs.files
+                  ? `${overview.vfs.files} 文件`
+                  : "按需缓存"}
             </span>
           </div>
         </div>
       </div>
 
+      {/* Collapsible Live Transfers Drawer */}
+      {(transferring.length > 0 || transfersOpen) && (
+        <div className={`${cardCls} overflow-hidden`}>
+          <button
+            type="button"
+            onClick={() => setTransfersOpen((v) => !v)}
+            className="flex w-full items-center justify-between px-4 py-2.5 text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-black/[0.02] dark:hover:bg-white/[0.03] cursor-pointer"
+          >
+            <span className="flex items-center gap-2">
+              <Activity className="h-3.5 w-3.5 text-blue-500" />
+              实时传输队列
+              <span className="rounded-full bg-blue-500/12 px-2 py-0.5 text-[11px] font-semibold text-blue-600 dark:text-blue-400">
+                {transferring.length} 进行中
+              </span>
+            </span>
+            {transfersOpen ? (
+              <ChevronUp className="h-4 w-4 text-zinc-400" />
+            ) : (
+              <ChevronDown className="h-4 w-4 text-zinc-400" />
+            )}
+          </button>
+
+          {(transfersOpen || transferring.length > 0) && (
+            <div className="border-t border-black/[0.06] dark:border-white/[0.08] px-4 py-2.5 space-y-2.5">
+              {transferring.length === 0 ? (
+                <div className="py-2 text-center text-xs text-zinc-500 dark:text-zinc-400">
+                  当前没有活跃的文件上传或下载任务
+                </div>
+              ) : (
+                transferring.map((t, idx) => (
+                  <div key={`${t.name}-${idx}`} className="space-y-1 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        className="truncate font-medium text-zinc-800 dark:text-zinc-100"
+                        title={t.name}
+                      >
+                        {t.name}
+                      </span>
+                      <span className="shrink-0 font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
+                        {formatBytes(t.bytes)} / {formatBytes(t.size)} ·{" "}
+                        {formatSpeed(t.speed)} · ETA {formatEta(t.eta)}
+                      </span>
+                    </div>
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-black/[0.06] dark:bg-white/10">
+                      <div
+                        className="h-full rounded-full bg-blue-600 transition-all duration-300"
+                        style={{
+                          width: `${Math.max(0, Math.min(100, t.percentage))}%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Action bar */}
       <div className="flex items-center justify-between">
         <div>
-          <h2 className="text-sm font-semibold text-zinc-800 dark:text-zinc-100">
+          <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
             本地虚拟磁盘
           </h2>
           <p className="text-xs text-zinc-500 dark:text-zinc-400">
-            将远端网盘与服务器映射为 Windows 本地盘符或目录
+            支持休眠唤醒自动恢复、目录缓存一键刷新与实时限速
           </p>
         </div>
         <div className="flex items-center gap-2">
-          {mountedCount > 0 && (
+          {transferring.length === 0 && (
             <button
               type="button"
-              onClick={() => void handleUnmountAll()}
-              disabled={busyId === "__all__"}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-black/10 dark:border-white/10 px-3 py-1.5 text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+              onClick={() => setTransfersOpen((v) => !v)}
+              className="inline-flex items-center gap-1 rounded-lg border border-black/10 dark:border-white/10 px-2.5 py-1.5 text-xs text-zinc-600 dark:text-zinc-300 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+              title="查看传输活动"
             >
-              <Square className="h-3 w-3" />
-              全部卸载
+              <Activity className="h-3.5 w-3.5" />
+              传输队列
             </button>
+          )}
+          {mountedCount > 0 && (
+            <>
+              <button
+                type="button"
+                disabled={refreshingId === "__all__"}
+                onClick={() => void handleRefreshVfs(null, "全部云盘")}
+                className="inline-flex items-center gap-1 rounded-lg border border-black/10 dark:border-white/10 px-2.5 py-1.5 text-xs text-zinc-700 dark:text-zinc-200 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+                title="立即刷新全部已挂载云盘的目录缓存"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${refreshingId === "__all__" ? "animate-spin" : ""}`}
+                />
+                刷新目录
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleUnmountAll()}
+                disabled={busyId === "__all__"}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-black/10 dark:border-white/10 px-3 py-1.5 text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+              >
+                <Square className="h-3 w-3" />
+                全部卸载
+              </button>
+            </>
           )}
           <button
             type="button"
@@ -357,7 +525,7 @@ export const MountsView: React.FC<Props> = ({
           <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-blue-500/12 text-blue-600 dark:text-blue-400">
             <HardDrive className="h-6 w-6" />
           </div>
-          <div className="mt-3 text-sm font-semibold text-zinc-800 dark:text-zinc-100">
+          <div className="mt-3 text-sm font-semibold text-zinc-900 dark:text-zinc-100">
             还没有配置本地挂载盘
           </div>
           <p className="mt-1 max-w-sm text-xs text-zinc-500 dark:text-zinc-400">
@@ -393,133 +561,190 @@ export const MountsView: React.FC<Props> = ({
             const isMounted = st?.status === "mounted";
             const isBusy = busyId === m.id || st?.status === "mounting";
             const presetInfo = PRESET_META[m.preset] || PRESET_META.custom;
+            const quota = st?.quota;
+            const hasQuota = Boolean(
+              isMounted && quota && quota.total && quota.total > 0,
+            );
+            const usedBytes =
+              quota?.used ??
+              (quota?.total && quota?.free
+                ? Math.max(0, quota.total - quota.free)
+                : 0);
+            const freeBytes =
+              quota?.free ??
+              (quota?.total ? Math.max(0, quota.total - usedBytes) : 0);
+            const usedPct =
+              hasQuota && quota?.total
+                ? Math.min(100, Math.round((usedBytes / quota.total) * 100))
+                : 0;
 
             return (
               <div
                 key={m.id}
-                className={`${cardCls} flex items-center justify-between gap-4 px-4 py-3.5 transition-colors hover:border-blue-500/30`}
+                className={`${cardCls} px-4 py-3.5 transition-colors hover:border-blue-500/35`}
               >
-                <div className="flex min-w-0 items-center gap-3.5">
-                  <div
-                    className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-sm font-bold ${
-                      isMounted
-                        ? "bg-blue-600 text-white shadow-xs"
-                        : "bg-zinc-500/12 text-zinc-600 dark:text-zinc-300"
-                    }`}
-                  >
-                    {m.mountPoint.length <= 3 ? (
-                      m.mountPoint
-                    ) : (
-                      <FolderOpen className="h-5 w-5" />
-                    )}
-                  </div>
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="truncate text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-                        {m.name}
-                      </span>
-                      <span
-                        className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${
-                          isMounted
-                            ? "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300"
-                            : st?.status === "error"
-                              ? "bg-rose-500/12 text-rose-600 dark:text-rose-400"
-                              : "bg-zinc-500/12 text-zinc-500 dark:text-zinc-400"
-                        }`}
-                      >
-                        <span
-                          className={`h-1.5 w-1.5 rounded-full ${
-                            isMounted
-                              ? "bg-emerald-500"
-                              : st?.status === "error"
-                                ? "bg-rose-500"
-                                : "bg-zinc-400"
-                          }`}
-                        />
-                        {isBusy
-                          ? "处理中…"
-                          : isMounted
-                            ? "已挂载"
-                            : st?.status === "error"
-                              ? "挂载失败"
-                              : "未挂载"}
-                      </span>
-                      <span
-                        className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${presetInfo.badge}`}
-                      >
-                        {presetInfo.label}
-                      </span>
-                      {m.readOnly && (
-                        <span className="inline-flex items-center gap-0.5 rounded-full bg-zinc-500/12 px-2 py-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">
-                          <Lock className="h-2.5 w-2.5" />
-                          只读
-                        </span>
+                <div className="flex items-center justify-between gap-4">
+                  <div className="flex min-w-0 items-center gap-3.5">
+                    <div
+                      className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-sm font-bold ${
+                        isMounted
+                          ? "bg-blue-600 text-white shadow-xs"
+                          : "bg-zinc-500/12 text-zinc-600 dark:text-zinc-300"
+                      }`}
+                    >
+                      {m.mountPoint.length <= 3 ? (
+                        m.mountPoint
+                      ) : (
+                        <FolderOpen className="h-5 w-5" />
                       )}
                     </div>
-                    <div className="mt-1 truncate font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
-                      {m.remoteName}:{m.remotePath} → {m.mountPoint}
-                      {m.autoMount ? " · 开机自动挂载" : ""}
-                    </div>
-                    {st?.error && (
-                      <div className="mt-1 truncate text-[11px] text-rose-600 dark:text-rose-400">
-                        {st.error}
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="truncate text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                          {m.name}
+                        </span>
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                            isMounted
+                              ? "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300"
+                              : st?.status === "error"
+                                ? "bg-rose-500/12 text-rose-600 dark:text-rose-400"
+                                : "bg-zinc-500/12 text-zinc-600 dark:text-zinc-400"
+                          }`}
+                        >
+                          <span
+                            className={`h-1.5 w-1.5 rounded-full ${
+                              isMounted
+                                ? "bg-emerald-500"
+                                : st?.status === "error"
+                                  ? "bg-rose-500"
+                                  : "bg-zinc-400"
+                            }`}
+                          />
+                          {isBusy
+                            ? "处理中…"
+                            : isMounted
+                              ? "已挂载"
+                              : st?.status === "error"
+                                ? "挂载失败"
+                                : "未挂载"}
+                        </span>
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${presetInfo.badge}`}
+                        >
+                          {presetInfo.label}
+                        </span>
+                        {m.readOnly && (
+                          <span className="inline-flex items-center gap-0.5 rounded-full bg-zinc-500/12 px-2 py-0.5 text-[11px] text-zinc-600 dark:text-zinc-400">
+                            <Lock className="h-2.5 w-2.5" />
+                            只读
+                          </span>
+                        )}
                       </div>
+                      <div className="mt-1 truncate font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
+                        {m.remoteName}:{m.remotePath} → {m.mountPoint}
+                        {m.autoMount ? " · 开机自动挂载" : ""}
+                      </div>
+                      {st?.error && (
+                        <div className="mt-1 truncate text-[11px] text-rose-600 dark:text-rose-400">
+                          {st.error}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {isMounted && (
+                      <>
+                        <button
+                          type="button"
+                          title="刷新目录缓存（立即同步云端新文件）"
+                          disabled={refreshingId === m.id}
+                          onClick={() => void handleRefreshVfs(m.id, m.name)}
+                          className="rounded-lg border border-black/10 dark:border-white/10 p-2 text-zinc-600 dark:text-zinc-300 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+                        >
+                          <RefreshCw
+                            className={`h-3.5 w-3.5 ${refreshingId === m.id ? "animate-spin" : ""}`}
+                          />
+                        </button>
+                        <button
+                          type="button"
+                          title="在资源管理器中打开"
+                          onClick={() =>
+                            invoke("open_in_explorer", {
+                              path: m.mountPoint,
+                            }).catch((e) => onNotify(String(e), true))
+                          }
+                          className="rounded-lg border border-black/10 dark:border-white/10 p-2 text-zinc-600 dark:text-zinc-300 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+                        >
+                          <FolderOpen className="h-3.5 w-3.5" />
+                        </button>
+                      </>
                     )}
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => void handleToggleMount(m)}
+                      className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50 ${
+                        isMounted
+                          ? "border border-rose-500/30 bg-rose-500/10 text-rose-600 dark:text-rose-400 hover:bg-rose-500/20"
+                          : "bg-blue-600 text-white hover:bg-blue-700"
+                      }`}
+                    >
+                      {isBusy ? (
+                        <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                      ) : isMounted ? (
+                        <Square className="h-3 w-3" />
+                      ) : (
+                        <Play className="h-3 w-3" />
+                      )}
+                      {isMounted ? "卸载" : "挂载"}
+                    </button>
+                    <button
+                      type="button"
+                      title="编辑挂载配置"
+                      onClick={() => openEditModal(m)}
+                      className="rounded-lg p-2 text-zinc-500 hover:bg-black/5 dark:hover:bg-white/5 hover:text-zinc-900 dark:hover:text-zinc-100 cursor-pointer"
+                    >
+                      <Edit3 className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      title="删除"
+                      disabled={isBusy}
+                      onClick={() => void handleDeleteMount(m)}
+                      className="rounded-lg p-2 text-zinc-400 hover:bg-rose-500/10 hover:text-rose-600 cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
                   </div>
                 </div>
 
-                <div className="flex shrink-0 items-center gap-1.5">
-                  {isMounted && (
-                    <button
-                      type="button"
-                      title="在资源管理器中打开"
-                      onClick={() =>
-                        invoke("open_in_explorer", {
-                          path: m.mountPoint,
-                        }).catch((e) => onNotify(String(e), true))
-                      }
-                      className="rounded-lg border border-black/10 dark:border-white/10 p-2 text-zinc-600 dark:text-zinc-300 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
-                    >
-                      <FolderOpen className="h-3.5 w-3.5" />
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    disabled={isBusy}
-                    onClick={() => void handleToggleMount(m)}
-                    className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50 ${
-                      isMounted
-                        ? "border border-rose-500/30 bg-rose-500/10 text-rose-600 dark:text-rose-400 hover:bg-rose-500/20"
-                        : "bg-blue-600 text-white hover:bg-blue-700"
-                    }`}
-                  >
-                    {isBusy ? (
-                      <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-                    ) : isMounted ? (
-                      <Square className="h-3 w-3" />
-                    ) : (
-                      <Play className="h-3 w-3" />
-                    )}
-                    {isMounted ? "卸载" : "挂载"}
-                  </button>
-                  <button
-                    type="button"
-                    title="编辑挂载配置"
-                    onClick={() => openEditModal(m)}
-                    className="rounded-lg p-2 text-zinc-500 hover:bg-black/5 dark:hover:bg-white/5 hover:text-zinc-800 dark:hover:text-zinc-100 cursor-pointer"
-                  >
-                    <Edit3 className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    title="删除"
-                    disabled={isBusy}
-                    onClick={() => void handleDeleteMount(m)}
-                    className="rounded-lg p-2 text-zinc-400 hover:bg-rose-500/10 hover:text-rose-600 cursor-pointer"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                </div>
+                {/* Windows-Explorer style storage capacity bar */}
+                {hasQuota && quota?.total && (
+                  <div className="mt-3 border-t border-black/[0.05] dark:border-white/[0.06] pt-2.5">
+                    <div className="flex items-center justify-between text-[11px] text-zinc-600 dark:text-zinc-400">
+                      <span>
+                        已用 {formatBytes(usedBytes)} / {formatBytes(quota.total)}
+                      </span>
+                      <span>
+                        可用 {formatBytes(freeBytes)} ({usedPct}%)
+                      </span>
+                    </div>
+                    <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-black/[0.06] dark:bg-white/10">
+                      <div
+                        className={`h-full rounded-full transition-all ${
+                          usedPct >= 95
+                            ? "bg-rose-500"
+                            : usedPct >= 85
+                              ? "bg-amber-500"
+                              : "bg-blue-600"
+                        }`}
+                        style={{ width: `${usedPct}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
             );
           })}
@@ -548,7 +773,7 @@ export const MountsView: React.FC<Props> = ({
             <div className="flex-1 space-y-3.5 overflow-y-auto px-5 py-4 text-xs">
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="mb-1 block font-medium text-zinc-600 dark:text-zinc-300">
+                  <label className="mb-1 block font-medium text-zinc-700 dark:text-zinc-300">
                     显示名称
                   </label>
                   <input
@@ -558,11 +783,11 @@ export const MountsView: React.FC<Props> = ({
                       setDraft({ ...draft, name: e.target.value })
                     }
                     placeholder="例如：家里 NAS / 阿里云 OSS"
-                    className="w-full rounded-lg border border-black/10 dark:border-white/10 bg-white dark:bg-zinc-950 px-3 py-1.5 text-zinc-900 dark:text-zinc-100 outline-none focus:border-blue-500"
+                    className="w-full rounded-lg border border-black/12 dark:border-white/12 bg-white dark:bg-zinc-950 px-3 py-1.5 text-zinc-900 dark:text-zinc-100 outline-none focus:border-blue-500"
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block font-medium text-zinc-600 dark:text-zinc-300">
+                  <label className="mb-1 block font-medium text-zinc-700 dark:text-zinc-300">
                     选择存储源
                   </label>
                   {remotes.length > 0 ? (
@@ -577,7 +802,7 @@ export const MountsView: React.FC<Props> = ({
                           volumeName: draft.volumeName || r,
                         });
                       }}
-                      className="w-full rounded-lg border border-black/10 dark:border-white/10 bg-white dark:bg-zinc-950 px-3 py-1.5 text-zinc-900 dark:text-zinc-100 outline-none focus:border-blue-500"
+                      className="w-full rounded-lg border border-black/12 dark:border-white/12 bg-white dark:bg-zinc-950 px-3 py-1.5 text-zinc-900 dark:text-zinc-100 outline-none focus:border-blue-500"
                     >
                       <option value="">请选择…</option>
                       {remotes.map((r) => (
@@ -603,7 +828,7 @@ export const MountsView: React.FC<Props> = ({
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="mb-1 block font-medium text-zinc-600 dark:text-zinc-300">
+                  <label className="mb-1 block font-medium text-zinc-700 dark:text-zinc-300">
                     远端子路径（可选）
                   </label>
                   <input
@@ -613,11 +838,11 @@ export const MountsView: React.FC<Props> = ({
                       setDraft({ ...draft, remotePath: e.target.value })
                     }
                     placeholder="留空挂载根目录，或填 Videos"
-                    className="w-full rounded-lg border border-black/10 dark:border-white/10 bg-white dark:bg-zinc-950 px-3 py-1.5 text-zinc-900 dark:text-zinc-100 outline-none focus:border-blue-500"
+                    className="w-full rounded-lg border border-black/12 dark:border-white/12 bg-white dark:bg-zinc-950 px-3 py-1.5 text-zinc-900 dark:text-zinc-100 outline-none focus:border-blue-500"
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block font-medium text-zinc-600 dark:text-zinc-300">
+                  <label className="mb-1 block font-medium text-zinc-700 dark:text-zinc-300">
                     资源管理器卷标
                   </label>
                   <input
@@ -627,7 +852,7 @@ export const MountsView: React.FC<Props> = ({
                       setDraft({ ...draft, volumeName: e.target.value })
                     }
                     placeholder="如 MoeClone NAS"
-                    className="w-full rounded-lg border border-black/10 dark:border-white/10 bg-white dark:bg-zinc-950 px-3 py-1.5 text-zinc-900 dark:text-zinc-100 outline-none focus:border-blue-500"
+                    className="w-full rounded-lg border border-black/12 dark:border-white/12 bg-white dark:bg-zinc-950 px-3 py-1.5 text-zinc-900 dark:text-zinc-100 outline-none focus:border-blue-500"
                   />
                 </div>
               </div>
@@ -635,7 +860,7 @@ export const MountsView: React.FC<Props> = ({
               {/* Mount target */}
               <div>
                 <div className="mb-1.5 flex items-center justify-between">
-                  <label className="font-medium text-zinc-600 dark:text-zinc-300">
+                  <label className="font-medium text-zinc-700 dark:text-zinc-300">
                     挂载位置
                   </label>
                   <div className="inline-flex rounded-lg bg-black/5 dark:bg-white/5 p-0.5 text-[11px]">
@@ -687,7 +912,7 @@ export const MountsView: React.FC<Props> = ({
                     onChange={(e) =>
                       setDraft({ ...draft, mountPoint: e.target.value })
                     }
-                    className="w-full rounded-lg border border-black/10 dark:border-white/10 bg-white dark:bg-zinc-950 px-3 py-1.5 text-zinc-900 dark:text-zinc-100 outline-none focus:border-blue-500"
+                    className="w-full rounded-lg border border-black/12 dark:border-white/12 bg-white dark:bg-zinc-950 px-3 py-1.5 text-zinc-900 dark:text-zinc-100 outline-none focus:border-blue-500"
                   >
                     {!availableDrives.includes(draft.mountPoint) &&
                       draft.mountPoint && (
@@ -702,21 +927,30 @@ export const MountsView: React.FC<Props> = ({
                     ))}
                   </select>
                 ) : (
-                  <input
-                    type="text"
-                    value={draft.mountPoint}
-                    onChange={(e) =>
-                      setDraft({ ...draft, mountPoint: e.target.value })
-                    }
-                    placeholder="C:\Cloud\MyDrive（需为空目录或尚未创建的路径）"
-                    className="w-full rounded-lg border border-black/10 dark:border-white/10 bg-white dark:bg-zinc-950 px-3 py-1.5 font-mono text-zinc-900 dark:text-zinc-100 outline-none focus:border-blue-500"
-                  />
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={draft.mountPoint}
+                      onChange={(e) =>
+                        setDraft({ ...draft, mountPoint: e.target.value })
+                      }
+                      placeholder="C:\Cloud\MyDrive（需为空目录或尚未创建的路径）"
+                      className="flex-1 rounded-lg border border-black/12 dark:border-white/12 bg-white dark:bg-zinc-950 px-3 py-1.5 font-mono text-zinc-900 dark:text-zinc-100 outline-none focus:border-blue-500"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => void handlePickMountFolder()}
+                      className="shrink-0 rounded-lg border border-black/12 dark:border-white/12 px-3 py-1.5 text-xs text-zinc-700 dark:text-zinc-200 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+                    >
+                      浏览…
+                    </button>
+                  </div>
                 )}
               </div>
 
               {/* VFS Presets */}
               <div>
-                <label className="mb-1.5 block font-medium text-zinc-600 dark:text-zinc-300">
+                <label className="mb-1.5 block font-medium text-zinc-700 dark:text-zinc-300">
                   VFS 缓存策略预设
                 </label>
                 <div className="grid grid-cols-2 gap-2">
@@ -736,7 +970,7 @@ export const MountsView: React.FC<Props> = ({
                             : "border-black/10 dark:border-white/10 hover:bg-black/5 dark:hover:bg-white/5"
                         }`}
                       >
-                        <div className="font-semibold text-zinc-800 dark:text-zinc-100">
+                        <div className="font-semibold text-zinc-900 dark:text-zinc-100">
                           {info.label}
                         </div>
                         <div className="mt-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">
@@ -751,7 +985,7 @@ export const MountsView: React.FC<Props> = ({
               {draft.preset === "custom" && (
                 <div className="grid grid-cols-2 gap-2.5 rounded-xl bg-black/[0.03] dark:bg-white/[0.04] p-3">
                   <div>
-                    <label className="mb-1 block text-[11px] text-zinc-500">
+                    <label className="mb-1 block text-[11px] text-zinc-600 dark:text-zinc-400">
                       vfs-cache-mode
                     </label>
                     <select
@@ -762,7 +996,7 @@ export const MountsView: React.FC<Props> = ({
                           vfsCacheMode: e.target.value as MountProfile["vfsCacheMode"],
                         })
                       }
-                      className="w-full rounded-md border border-black/10 dark:border-white/10 bg-white dark:bg-zinc-950 px-2 py-1"
+                      className="w-full rounded-md border border-black/12 dark:border-white/12 bg-white dark:bg-zinc-950 px-2 py-1"
                     >
                       <option value="full">full（完整读写缓存）</option>
                       <option value="writes">writes（仅缓存写入）</option>
@@ -771,7 +1005,7 @@ export const MountsView: React.FC<Props> = ({
                     </select>
                   </div>
                   <div>
-                    <label className="mb-1 block text-[11px] text-zinc-500">
+                    <label className="mb-1 block text-[11px] text-zinc-600 dark:text-zinc-400">
                       缓存上限 (如 10G)
                     </label>
                     <input
@@ -780,11 +1014,11 @@ export const MountsView: React.FC<Props> = ({
                       onChange={(e) =>
                         setDraft({ ...draft, vfsCacheMaxSize: e.target.value })
                       }
-                      className="w-full rounded-md border border-black/10 dark:border-white/10 bg-white dark:bg-zinc-950 px-2 py-1"
+                      className="w-full rounded-md border border-black/12 dark:border-white/12 bg-white dark:bg-zinc-950 px-2 py-1"
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-[11px] text-zinc-500">
+                    <label className="mb-1 block text-[11px] text-zinc-600 dark:text-zinc-400">
                       目录缓存时间 (如 5m)
                     </label>
                     <input
@@ -793,11 +1027,11 @@ export const MountsView: React.FC<Props> = ({
                       onChange={(e) =>
                         setDraft({ ...draft, dirCacheTime: e.target.value })
                       }
-                      className="w-full rounded-md border border-black/10 dark:border-white/10 bg-white dark:bg-zinc-950 px-2 py-1"
+                      className="w-full rounded-md border border-black/12 dark:border-white/12 bg-white dark:bg-zinc-950 px-2 py-1"
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-[11px] text-zinc-500">
+                    <label className="mb-1 block text-[11px] text-zinc-600 dark:text-zinc-400">
                       分块预读 (如 32M)
                     </label>
                     <input
@@ -809,7 +1043,7 @@ export const MountsView: React.FC<Props> = ({
                           vfsReadChunkSize: e.target.value,
                         })
                       }
-                      className="w-full rounded-md border border-black/10 dark:border-white/10 bg-white dark:bg-zinc-950 px-2 py-1"
+                      className="w-full rounded-md border border-black/12 dark:border-white/12 bg-white dark:bg-zinc-950 px-2 py-1"
                     />
                   </div>
                 </div>

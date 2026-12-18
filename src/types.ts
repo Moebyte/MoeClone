@@ -25,6 +25,7 @@ export interface AppConfig {
   cacheDir: string;
   goMemLimitMb: number;
   globalBufferSize: string;
+  bwlimit: string;
   proxyMode: "system" | "direct" | "custom";
   customProxyUrl: string;
   updateRepo: string;
@@ -78,6 +79,15 @@ export interface CoreVersionInfo {
   goVersion: string;
 }
 
+export interface TransferItem {
+  name: string;
+  size: number;
+  bytes: number;
+  percentage: number;
+  speed: number;
+  eta: number | null;
+}
+
 export interface CoreTransferStats {
   bytes: number;
   speed: number;
@@ -85,6 +95,14 @@ export interface CoreTransferStats {
   errors: number;
   elapsedTime: number;
   transferringCount: number;
+  transferring: TransferItem[];
+}
+
+export interface RemoteQuota {
+  total: number | null;
+  used: number | null;
+  free: number | null;
+  trashed: number | null;
 }
 
 export interface VfsCacheSummary {
@@ -118,6 +136,7 @@ export interface EngineOverview {
   winfsp: WinFspStatus;
   stats: CoreTransferStats;
   vfs: VfsCacheSummary;
+  bwlimit: string;
   activeMounts: ActiveMount[];
   lastError: string | null;
 }
@@ -127,6 +146,7 @@ export interface MountRuntimeState {
   status: "mounted" | "mounting" | "unmounted" | "error";
   error: string | null;
   mountedOn: string | null;
+  quota: RemoteQuota | null;
 }
 
 export interface RemoteEntry {
@@ -203,4 +223,14 @@ export function formatBytes(bytes: number): string {
 export function formatSpeed(bytesPerSec: number): string {
   if (!Number.isFinite(bytesPerSec) || bytesPerSec <= 1) return "0 B/s";
   return `${formatBytes(bytesPerSec)}/s`;
+}
+
+export function formatEta(seconds: number | null): string {
+  if (seconds === null || !Number.isFinite(seconds) || seconds <= 0) return "--";
+  if (seconds < 60) return `${Math.ceil(seconds)}s`;
+  const m = Math.floor(seconds / 60);
+  const s = Math.floor(seconds % 60);
+  if (m < 60) return `${m}m${s}s`;
+  const h = Math.floor(m / 60);
+  return `${h}h${m % 60}m`;
 }

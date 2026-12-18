@@ -111,6 +111,8 @@ pub struct AppConfig {
     pub go_mem_limit_mb: u32,
     #[serde(default = "default_buffer_size")]
     pub global_buffer_size: String,
+    #[serde(default)]
+    pub bwlimit: String, // "" 或 "off" = 不限速，否则如 "5M"
     #[serde(default = "default_proxy_mode")]
     pub proxy_mode: String, // "system" | "direct" | "custom"
     #[serde(default)]
@@ -169,6 +171,7 @@ impl Default for AppConfig {
             cache_dir: String::new(),
             go_mem_limit_mb: default_go_mem_limit(),
             global_buffer_size: default_buffer_size(),
+            bwlimit: String::new(),
             proxy_mode: default_proxy_mode(),
             custom_proxy_url: String::new(),
             update_repo: default_update_repo(),
@@ -189,6 +192,7 @@ impl AppConfig {
         if self.global_buffer_size.trim().is_empty() {
             self.global_buffer_size = "16M".to_string();
         }
+        self.bwlimit = self.bwlimit.trim().to_string();
         self.custom_rclone_path = self.custom_rclone_path.trim().to_string();
         self.custom_rclone_conf_path = self.custom_rclone_conf_path.trim().to_string();
         self.cache_dir = self.cache_dir.trim().to_string();

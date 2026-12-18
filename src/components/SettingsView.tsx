@@ -261,37 +261,83 @@ export const SettingsView: React.FC<Props> = ({
             <label className="mb-1 block font-medium text-zinc-700 dark:text-zinc-200">
               自定义 rclone.exe 路径（极客模式，如 scoop / winget 安装路径）
             </label>
-            <input
-              type="text"
-              value={customRclone}
-              onChange={(e) => setCustomRclone(e.target.value)}
-              placeholder="留空则由 MoeClone 自动托管与热更新"
-              className="w-full rounded-lg border border-black/10 dark:border-white/10 bg-white dark:bg-zinc-950 px-3 py-1.5 font-mono outline-none focus:border-blue-500"
-            />
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={customRclone}
+                onChange={(e) => setCustomRclone(e.target.value)}
+                placeholder="留空则由 MoeClone 自动托管与热更新"
+                className="flex-1 rounded-lg border border-black/12 dark:border-white/12 bg-white dark:bg-zinc-950 px-3 py-1.5 font-mono outline-none focus:border-blue-500"
+              />
+              <button
+                type="button"
+                onClick={async () => {
+                  const p = await invoke<string | null>("pick_file", {
+                    title: "选择自定义 rclone.exe",
+                    filterName: "可执行文件 (*.exe)",
+                    filterSpec: "*.exe",
+                  });
+                  if (p) setCustomRclone(p);
+                }}
+                className="shrink-0 rounded-lg border border-black/12 dark:border-white/12 px-3 py-1.5 text-xs text-zinc-700 dark:text-zinc-200 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+              >
+                浏览…
+              </button>
+            </div>
           </div>
           <div>
             <label className="mb-1 block font-medium text-zinc-700 dark:text-zinc-200">
               自定义 rclone.conf 路径
             </label>
-            <input
-              type="text"
-              value={customConf}
-              onChange={(e) => setCustomConf(e.target.value)}
-              placeholder="留空则使用 %LOCALAPPDATA%\MoeClone\rclone.conf"
-              className="w-full rounded-lg border border-black/10 dark:border-white/10 bg-white dark:bg-zinc-950 px-3 py-1.5 font-mono outline-none focus:border-blue-500"
-            />
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={customConf}
+                onChange={(e) => setCustomConf(e.target.value)}
+                placeholder="留空则使用 %LOCALAPPDATA%\MoeClone\rclone.conf"
+                className="flex-1 rounded-lg border border-black/12 dark:border-white/12 bg-white dark:bg-zinc-950 px-3 py-1.5 font-mono outline-none focus:border-blue-500"
+              />
+              <button
+                type="button"
+                onClick={async () => {
+                  const p = await invoke<string | null>("pick_file", {
+                    title: "选择自定义 rclone.conf",
+                    filterName: "rclone 配置文件 (*.conf)",
+                    filterSpec: "*.conf",
+                  });
+                  if (p) setCustomConf(p);
+                }}
+                className="shrink-0 rounded-lg border border-black/12 dark:border-white/12 px-3 py-1.5 text-xs text-zinc-700 dark:text-zinc-200 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+              >
+                浏览…
+              </button>
+            </div>
           </div>
           <div>
             <label className="mb-1 block font-medium text-zinc-700 dark:text-zinc-200">
               自定义 VFS 缓存目录（建议放到空闲空间大的 SSD）
             </label>
-            <input
-              type="text"
-              value={cacheDir}
-              onChange={(e) => setCacheDir(e.target.value)}
-              placeholder="留空则使用默认缓存目录"
-              className="w-full rounded-lg border border-black/10 dark:border-white/10 bg-white dark:bg-zinc-950 px-3 py-1.5 font-mono outline-none focus:border-blue-500"
-            />
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={cacheDir}
+                onChange={(e) => setCacheDir(e.target.value)}
+                placeholder="留空则使用默认缓存目录"
+                className="flex-1 rounded-lg border border-black/12 dark:border-white/12 bg-white dark:bg-zinc-950 px-3 py-1.5 font-mono outline-none focus:border-blue-500"
+              />
+              <button
+                type="button"
+                onClick={async () => {
+                  const p = await invoke<string | null>("pick_folder", {
+                    title: "选择 VFS 缓存存放目录",
+                  });
+                  if (p) setCacheDir(p);
+                }}
+                className="shrink-0 rounded-lg border border-black/12 dark:border-white/12 px-3 py-1.5 text-xs text-zinc-700 dark:text-zinc-200 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+              >
+                浏览…
+              </button>
+            </div>
           </div>
         </div>
 

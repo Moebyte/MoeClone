@@ -3,14 +3,19 @@ import { invoke } from "@tauri-apps/api/core";
 import {
   CheckCircle2,
   Cloud,
+  Download,
+  Edit3,
   ExternalLink,
   FileUp,
+  FolderOpen,
   HardDrive,
   KeyRound,
+  Lock,
   Plus,
   RefreshCw,
   Search,
   Server,
+  Shield,
   Trash2,
   Wifi,
   X,
@@ -53,25 +58,136 @@ interface QuickPreset {
 
 const QUICK_PRESETS: QuickPreset[] = [
   {
+    id: "alist",
+    title: "AList / OpenList",
+    subtitle: "聚合夸克/阿里/115/百度网盘的 WebDAV 接口",
+    rcloneType: "webdav",
+    fixedParams: { vendor: "other" },
+    fields: [
+      {
+        key: "url",
+        label: "WebDAV 地址",
+        defaultValue: "http://127.0.0.1:5244/dav",
+        placeholder: "http://127.0.0.1:5244/dav",
+        required: true,
+      },
+      { key: "user", label: "用户名", defaultValue: "admin", placeholder: "admin" },
+      { key: "pass", label: "密码", password: true, placeholder: "输入 AList 密码（自动加密）" },
+    ],
+  },
+  {
+    id: "nas_webdav",
+    title: "群晖 DSM / 飞牛 fnOS / NAS",
+    subtitle: "局域网或公网 NAS 的 WebDAV 套件",
+    rcloneType: "webdav",
+    fixedParams: { vendor: "other" },
+    fields: [
+      {
+        key: "url",
+        label: "NAS WebDAV 地址",
+        placeholder: "http://192.168.1.100:5005 或 https://nas.example.com:5006",
+        required: true,
+      },
+      { key: "user", label: "NAS 账号", placeholder: "用户名", required: true },
+      { key: "pass", label: "NAS 密码", password: true, required: true },
+    ],
+  },
+  {
     id: "webdav",
-    title: "WebDAV / AList / NAS",
-    subtitle: "AList、OpenList、群晖、飞牛、Nextcloud 等",
+    title: "通用 WebDAV / Nextcloud",
+    subtitle: "坚果云、Nextcloud、ownCloud、123云盘等",
     rcloneType: "webdav",
     fields: [
       {
         key: "url",
         label: "WebDAV 地址",
-        placeholder: "http://127.0.0.1:5244/dav 或 https://nas.example.com/dav",
+        placeholder: "https://dav.jianguoyun.com/dav/",
         required: true,
       },
       {
         key: "vendor",
         label: "服务端类型",
-        placeholder: "other / nextcloud / owncloud / sharepoint",
         defaultValue: "other",
+        placeholder: "other / nextcloud / owncloud / sharepoint",
       },
-      { key: "user", label: "用户名", placeholder: "admin" },
-      { key: "pass", label: "密码", password: true, placeholder: "输入密码（自动加密存储）" },
+      { key: "user", label: "用户名", placeholder: "账号或邮箱" },
+      { key: "pass", label: "密码 / 应用专用密码", password: true },
+    ],
+  },
+  {
+    id: "r2",
+    title: "Cloudflare R2",
+    subtitle: "免流出费用的 S3 兼容对象存储",
+    rcloneType: "s3",
+    fixedParams: { provider: "Cloudflare", region: "auto", acl: "private" },
+    fields: [
+      {
+        key: "endpoint",
+        label: "R2 Endpoint",
+        placeholder: "https://<ACCOUNT_ID>.r2.cloudflarestorage.com",
+        required: true,
+      },
+      { key: "access_key_id", label: "Access Key ID", required: true },
+      { key: "secret_access_key", label: "Secret Access Key", password: true, required: true },
+    ],
+  },
+  {
+    id: "oss",
+    title: "阿里云 OSS",
+    subtitle: "阿里云对象存储（S3 兼容模式）",
+    rcloneType: "s3",
+    fixedParams: { provider: "Alibaba" },
+    fields: [
+      {
+        key: "endpoint",
+        label: "OSS Endpoint",
+        defaultValue: "oss-cn-hangzhou.aliyuncs.com",
+        placeholder: "oss-cn-hangzhou.aliyuncs.com",
+        required: true,
+      },
+      { key: "access_key_id", label: "AccessKey ID", required: true },
+      { key: "secret_access_key", label: "AccessKey Secret", password: true, required: true },
+    ],
+  },
+  {
+    id: "cos",
+    title: "腾讯云 COS",
+    subtitle: "腾讯云对象存储（S3 兼容模式）",
+    rcloneType: "s3",
+    fixedParams: { provider: "TencentCOS" },
+    fields: [
+      {
+        key: "endpoint",
+        label: "COS Endpoint",
+        defaultValue: "cos.ap-guangzhou.myqcloud.com",
+        placeholder: "cos.ap-guangzhou.myqcloud.com",
+        required: true,
+      },
+      { key: "access_key_id", label: "SecretId", required: true },
+      { key: "secret_access_key", label: "SecretKey", password: true, required: true },
+    ],
+  },
+  {
+    id: "s3",
+    title: "通用 S3 / MinIO / AWS",
+    subtitle: "自建 MinIO、RustFS、AWS S3、Backblaze S3",
+    rcloneType: "s3",
+    fields: [
+      {
+        key: "provider",
+        label: "服务商 Provider",
+        defaultValue: "Other",
+        placeholder: "Minio / AWS / Other",
+      },
+      {
+        key: "endpoint",
+        label: "Endpoint 接入点",
+        placeholder: "http://127.0.0.1:9000",
+        required: true,
+      },
+      { key: "access_key_id", label: "Access Key ID", required: true },
+      { key: "secret_access_key", label: "Secret Access Key", password: true, required: true },
+      { key: "region", label: "区域 Region（可选）", placeholder: "us-east-1" },
     ],
   },
   {
@@ -85,29 +201,6 @@ const QUICK_PRESETS: QuickPreset[] = [
       { key: "user", label: "用户名", placeholder: "root", required: true },
       { key: "pass", label: "密码（若用密钥可留空）", password: true },
       { key: "key_file", label: "私钥路径（可选）", placeholder: "C:\\Users\\xxx\\.ssh\\id_ed25519" },
-    ],
-  },
-  {
-    id: "s3",
-    title: "S3 / R2 / 阿里云 OSS / 腾讯云 COS",
-    subtitle: "任意 S3 兼容对象存储",
-    rcloneType: "s3",
-    fields: [
-      {
-        key: "provider",
-        label: "服务商 Provider",
-        defaultValue: "Other",
-        placeholder: "Cloudflare / Alibaba / TencentCOS / Minio / AWS / Other",
-      },
-      {
-        key: "endpoint",
-        label: "Endpoint 接入点",
-        placeholder: "https://xxx.r2.cloudflarestorage.com 或 oss-cn-hangzhou.aliyuncs.com",
-        required: true,
-      },
-      { key: "access_key_id", label: "Access Key ID", required: true },
-      { key: "secret_access_key", label: "Secret Access Key", password: true, required: true },
-      { key: "region", label: "区域 Region（可选）", placeholder: "auto / us-east-1 / cn-hangzhou" },
     ],
   },
   {
@@ -192,6 +285,15 @@ const QUICK_PRESETS: QuickPreset[] = [
   },
 ];
 
+const SECRET_KEYS = new Set([
+  "pass",
+  "password",
+  "password2",
+  "secret_access_key",
+  "token",
+  "bearer_token",
+]);
+
 export const RemotesView: React.FC<Props> = ({
   overview,
   remotes,
@@ -219,11 +321,31 @@ export const RemotesView: React.FC<Props> = ({
   const [saving, setSaving] = useState(false);
   const [oauthState, setOauthState] = useState<OAuthTaskState | null>(null);
 
+  // Edit existing remote modal
+  const [editingRemote, setEditingRemote] = useState<RemoteEntry | null>(null);
+  const [editParams, setEditParams] = useState<Record<string, string>>({});
+  const [newParamKey, setNewParamKey] = useState("");
+  const [newParamVal, setNewParamVal] = useState("");
+  const [savingEdit, setSavingEdit] = useState(false);
+
+  // Crypt zero-knowledge vault wizard
+  const [cryptOpen, setCryptOpen] = useState(false);
+  const [cryptBaseRemote, setCryptBaseRemote] = useState("");
+  const [cryptBasePath, setCryptBasePath] = useState("EncryptedVault");
+  const [cryptName, setCryptName] = useState("");
+  const [cryptPassword, setCryptPassword] = useState("");
+  const [cryptSalt, setCryptSalt] = useState("");
+  const [cryptFilenameEnc, setCryptFilenameEnc] = useState<
+    "standard" | "obfuscate" | "off"
+  >("standard");
+  const [cryptDirEnc, setCryptDirEnc] = useState(true);
+  const [savingCrypt, setSavingCrypt] = useState(false);
+
+  // Import rclone.conf modal
   const [importOpen, setImportOpen] = useState(false);
   const [importText, setImportText] = useState("");
   const [importing, setImporting] = useState(false);
 
-  // 轮询 OAuth 状态
   useEffect(() => {
     if (!wizardOpen || oauthState?.status !== "running") return;
     const timer = setInterval(async () => {
@@ -274,6 +396,111 @@ export const RemotesView: React.FC<Props> = ({
     setWizardOpen(true);
   };
 
+  const openCryptWizard = () => {
+    const firstNonCrypt =
+      remotes.find((r) => r.remoteType !== "crypt")?.name ||
+      remotes[0]?.name ||
+      "";
+    setCryptBaseRemote(firstNonCrypt);
+    setCryptBasePath("EncryptedVault");
+    setCryptName(firstNonCrypt ? `${firstNonCrypt}_crypt` : "my_vault");
+    setCryptPassword("");
+    setCryptSalt("");
+    setCryptFilenameEnc("standard");
+    setCryptDirEnc(true);
+    setCryptOpen(true);
+  };
+
+  const openEditRemote = (r: RemoteEntry) => {
+    setEditingRemote(r);
+    const init: Record<string, string> = {};
+    for (const [k, v] of Object.entries(r.params)) {
+      // 密码字段留空，用户输入新值才覆盖
+      init[k] = SECRET_KEYS.has(k) ? "" : v;
+    }
+    setEditParams(init);
+    setNewParamKey("");
+    setNewParamVal("");
+  };
+
+  const handleSaveEditRemote = async () => {
+    if (!editingRemote) return;
+    const patch: Record<string, string> = {};
+    for (const [k, v] of Object.entries(editParams)) {
+      if (SECRET_KEYS.has(k) && v.trim() === "") {
+        continue; // 保留原加密凭据
+      }
+      patch[k] = v.trim();
+    }
+    if (newParamKey.trim() && newParamVal.trim()) {
+      patch[newParamKey.trim()] = newParamVal.trim();
+    }
+    setSavingEdit(true);
+    try {
+      await invoke("update_remote", {
+        name: editingRemote.name,
+        params: patch,
+      });
+      setEditingRemote(null);
+      onNotify(`存储源「${editingRemote.name}」参数已更新`);
+      await onRefresh();
+    } catch (e) {
+      onNotify(String(e), true);
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
+  const handleCreateCrypt = async (mountAfter: boolean) => {
+    const cleanName = cryptName.trim();
+    if (!cryptBaseRemote) {
+      onNotify("请先选择一个底层云盘存储源", true);
+      return;
+    }
+    if (!cleanName) {
+      onNotify("请输入加密存储源名称", true);
+      return;
+    }
+    if (cryptPassword.length < 4) {
+      onNotify("加密主密码长度请至少为 4 位", true);
+      return;
+    }
+
+    const cleanSub = cryptBasePath.trim().replace(/^\/+|\/+$/g, "");
+    const targetRemote = cleanSub
+      ? `${cryptBaseRemote}:${cleanSub}`
+      : `${cryptBaseRemote}:`;
+
+    const cryptParams: Record<string, string> = {
+      remote: targetRemote,
+      password: cryptPassword,
+      filename_encryption: cryptFilenameEnc,
+      directory_name_encryption: cryptDirEnc ? "true" : "false",
+    };
+    if (cryptSalt.trim()) {
+      cryptParams.password2 = cryptSalt;
+    }
+
+    setSavingCrypt(true);
+    try {
+      await invoke("create_remote", {
+        name: cleanName,
+        remoteType: "crypt",
+        params: cryptParams,
+      });
+      setCryptOpen(false);
+      onNotify(`透明加密存储源「${cleanName}」创建成功！`);
+      await onRefresh();
+      if (mountAfter) {
+        onCreateMountForRemote(cleanName);
+      }
+    } catch (e) {
+      onNotify(String(e), true);
+    } finally {
+      setSavingCrypt(false);
+    }
+  };
+
   const handleStartOAuth = async (rcloneType: string) => {
     try {
       await invoke("reset_oauth_status");
@@ -293,7 +520,7 @@ export const RemotesView: React.FC<Props> = ({
   const handleCreateRemote = async () => {
     const cleanName = remoteName.trim();
     if (!cleanName) {
-      onNotify("请输入存储源名称（如 my_nas，建议使用英文字母/数字）", true);
+      onNotify("请输入存储源名称（如 alist，建议使用英文字母/数字）", true);
       return;
     }
     const rType =
@@ -352,6 +579,21 @@ export const RemotesView: React.FC<Props> = ({
     }
   };
 
+  const handlePickImportFile = async () => {
+    const path = await invoke<string | null>("pick_file", {
+      title: "选择已有 rclone.conf 配置文件",
+      filterName: "rclone 配置文件 (*.conf)",
+      filterSpec: "*.conf",
+    });
+    if (!path) return;
+    try {
+      const text = await invoke<string>("read_text_file", { path });
+      setImportText(text);
+    } catch (e) {
+      onNotify(String(e), true);
+    }
+  };
+
   const handleImportConf = async () => {
     if (!importText.trim()) return;
     setImporting(true);
@@ -365,6 +607,17 @@ export const RemotesView: React.FC<Props> = ({
       onNotify(String(e), true);
     } finally {
       setImporting(false);
+    }
+  };
+
+  const handleExportConf = async () => {
+    try {
+      const savedPath = await invoke<string | null>("save_rclone_conf_as");
+      if (savedPath) {
+        onNotify(`配置已导出至 ${savedPath}`);
+      }
+    } catch (e) {
+      onNotify(String(e), true);
     }
   };
 
@@ -387,7 +640,7 @@ export const RemotesView: React.FC<Props> = ({
         className={`${cardCls} flex flex-col items-center justify-center py-16 text-center`}
       >
         <Cloud className="h-10 w-10 text-blue-500/70" />
-        <div className="mt-3 text-sm font-semibold text-zinc-800 dark:text-zinc-100">
+        <div className="mt-3 text-sm font-semibold text-zinc-900 dark:text-zinc-100">
           请先安装 rclone 内核
         </div>
         <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
@@ -406,24 +659,44 @@ export const RemotesView: React.FC<Props> = ({
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 className="text-sm font-semibold text-zinc-800 dark:text-zinc-100">
+          <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
             云端与服务器存储源
           </h2>
           <p className="text-xs text-zinc-500 dark:text-zinc-400">
-            密码由 rclone 自动加密写入本地配置，支持一键导入已有 rclone.conf
+            密码自动加密保存，支持零知识透明加密盘（Crypt）与一键导入导出
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => setImportOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-black/10 dark:border-white/10 px-3 py-1.5 text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+            className="inline-flex items-center gap-1 rounded-lg border border-black/10 dark:border-white/10 px-2.5 py-1.5 text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
           >
             <FileUp className="h-3.5 w-3.5" />
-            导入 rclone.conf
+            导入
           </button>
+          {remotes.length > 0 && (
+            <button
+              type="button"
+              onClick={() => void handleExportConf()}
+              className="inline-flex items-center gap-1 rounded-lg border border-black/10 dark:border-white/10 px-2.5 py-1.5 text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+            >
+              <Download className="h-3.5 w-3.5" />
+              导出
+            </button>
+          )}
+          {remotes.length > 0 && (
+            <button
+              type="button"
+              onClick={openCryptWizard}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-600/30 bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 cursor-pointer"
+            >
+              <Shield className="h-3.5 w-3.5" />
+              新建透明加密盘
+            </button>
+          )}
           <button
             type="button"
             onClick={openWizard}
@@ -443,11 +716,11 @@ export const RemotesView: React.FC<Props> = ({
           <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-blue-500/12 text-blue-600 dark:text-blue-400">
             <Server className="h-6 w-6" />
           </div>
-          <div className="mt-3 text-sm font-semibold text-zinc-800 dark:text-zinc-100">
+          <div className="mt-3 text-sm font-semibold text-zinc-900 dark:text-zinc-100">
             暂无已添加的存储源
           </div>
           <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
-            支持 WebDAV / AList / SFTP / S3 / OSS / R2 / OneDrive / Google Drive 等 70+ 协议
+            内置 AList / 群晖·飞牛 NAS / R2 / 阿里云 OSS / 腾讯云 COS / SFTP / OneDrive 等快捷模板
           </p>
           <button
             type="button"
@@ -462,29 +735,47 @@ export const RemotesView: React.FC<Props> = ({
       ) : (
         <div className="grid grid-cols-1 gap-3">
           {remotes.map((r) => {
-            const endpointPreview =
-              r.params.url ||
-              r.params.endpoint ||
-              r.params.host ||
-              r.params.provider ||
-              r.params.drive_type ||
-              "已配置凭据";
+            const isCrypt = r.remoteType === "crypt";
+            const endpointPreview = isCrypt
+              ? `端到端加密层 → ${r.params.remote || "底层网盘"}`
+              : r.params.url ||
+                r.params.endpoint ||
+                r.params.host ||
+                r.params.provider ||
+                r.params.drive_type ||
+                "已配置凭据";
             return (
               <div
                 key={r.name}
                 className={`${cardCls} flex items-center justify-between gap-4 px-4 py-3.5`}
               >
                 <div className="flex min-w-0 items-center gap-3">
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-500/12 text-blue-600 dark:text-blue-400">
-                    <Cloud className="h-5 w-5" />
+                  <div
+                    className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
+                      isCrypt
+                        ? "bg-emerald-500/12 text-emerald-600 dark:text-emerald-400"
+                        : "bg-blue-500/12 text-blue-600 dark:text-blue-400"
+                    }`}
+                  >
+                    {isCrypt ? (
+                      <Lock className="h-5 w-5" />
+                    ) : (
+                      <Cloud className="h-5 w-5" />
+                    )}
                   </div>
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
                       <span className="truncate text-sm font-semibold text-zinc-900 dark:text-zinc-100">
                         {r.name}
                       </span>
-                      <span className="rounded-md bg-zinc-500/12 px-2 py-0.5 font-mono text-[11px] font-medium uppercase text-zinc-600 dark:text-zinc-300">
-                        {r.remoteType}
+                      <span
+                        className={`rounded-md px-2 py-0.5 font-mono text-[11px] font-medium uppercase ${
+                          isCrypt
+                            ? "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300"
+                            : "bg-zinc-500/12 text-zinc-600 dark:text-zinc-300"
+                        }`}
+                      >
+                        {isCrypt ? "CRYPT 加密盘" : r.remoteType}
                       </span>
                     </div>
                     <div className="mt-0.5 truncate font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
@@ -514,6 +805,14 @@ export const RemotesView: React.FC<Props> = ({
                   >
                     <HardDrive className="h-3.5 w-3.5" />
                     创建挂载
+                  </button>
+                  <button
+                    type="button"
+                    title="编辑存储源参数"
+                    onClick={() => openEditRemote(r)}
+                    className="rounded-lg p-2 text-zinc-500 hover:bg-black/5 dark:hover:bg-white/5 hover:text-zinc-900 dark:hover:text-zinc-100 cursor-pointer"
+                  >
+                    <Edit3 className="h-3.5 w-3.5" />
                   </button>
                   <button
                     type="button"
@@ -549,7 +848,7 @@ export const RemotesView: React.FC<Props> = ({
                         : "text-zinc-500"
                     }`}
                   >
-                    高频精选向导
+                    高频精选模板
                   </button>
                   <button
                     type="button"
@@ -578,8 +877,7 @@ export const RemotesView: React.FC<Props> = ({
             </div>
 
             <div className="flex flex-1 min-h-0 overflow-hidden text-xs">
-              {/* Left protocol picker */}
-              <div className="w-56 shrink-0 border-r border-black/[0.06] dark:border-white/[0.08] overflow-y-auto p-2.5 space-y-1">
+              <div className="w-60 shrink-0 border-r border-black/[0.06] dark:border-white/[0.08] overflow-y-auto p-2.5 space-y-1">
                 {wizardMode === "quick" ? (
                   QUICK_PRESETS.map((p) => (
                     <button
@@ -589,11 +887,11 @@ export const RemotesView: React.FC<Props> = ({
                       className={`w-full rounded-xl px-3 py-2 text-left transition-colors cursor-pointer ${
                         selectedPreset.id === p.id
                           ? "bg-blue-500/12 text-blue-700 dark:text-blue-300"
-                          : "hover:bg-black/5 dark:hover:bg-white/5 text-zinc-700 dark:text-zinc-300"
+                          : "hover:bg-black/5 dark:hover:bg-white/5 text-zinc-800 dark:text-zinc-200"
                       }`}
                     >
                       <div className="font-semibold">{p.title}</div>
-                      <div className="mt-0.5 line-clamp-1 text-[10px] opacity-70">
+                      <div className="mt-0.5 line-clamp-1 text-[11px] text-zinc-500 dark:text-zinc-400">
                         {p.subtitle}
                       </div>
                     </button>
@@ -607,11 +905,11 @@ export const RemotesView: React.FC<Props> = ({
                         value={providerQuery}
                         onChange={(e) => setProviderQuery(e.target.value)}
                         placeholder="搜索协议 (如 crypt, b2…)"
-                        className="w-full rounded-lg border border-black/10 dark:border-white/10 bg-white dark:bg-zinc-950 py-1.5 pl-8 pr-2 text-xs outline-none focus:border-blue-500"
+                        className="w-full rounded-lg border border-black/12 dark:border-white/12 bg-white dark:bg-zinc-950 py-1.5 pl-8 pr-2 text-xs outline-none focus:border-blue-500"
                       />
                     </div>
                     {loadingProviders ? (
-                      <div className="py-8 text-center text-zinc-400">
+                      <div className="py-8 text-center text-zinc-500">
                         正在从 rclone 读取全部协议…
                       </div>
                     ) : (
@@ -627,10 +925,12 @@ export const RemotesView: React.FC<Props> = ({
                           className={`w-full rounded-lg px-2.5 py-1.5 text-left transition-colors cursor-pointer ${
                             selectedProvider?.name === p.name
                               ? "bg-blue-500/12 text-blue-700 dark:text-blue-300"
-                              : "hover:bg-black/5 dark:hover:bg-white/5 text-zinc-700 dark:text-zinc-300"
+                              : "hover:bg-black/5 dark:hover:bg-white/5 text-zinc-800 dark:text-zinc-200"
                           }`}
                         >
-                          <div className="font-mono text-xs font-semibold">{p.name}</div>
+                          <div className="font-mono text-xs font-semibold">
+                            {p.name}
+                          </div>
                           <div className="truncate text-[11px] text-zinc-500 dark:text-zinc-400">
                             {p.description}
                           </div>
@@ -641,10 +941,9 @@ export const RemotesView: React.FC<Props> = ({
                 )}
               </div>
 
-              {/* Right fields form */}
               <div className="flex-1 overflow-y-auto p-4 space-y-3">
                 <div>
-                  <label className="mb-1 block font-medium text-zinc-700 dark:text-zinc-200">
+                  <label className="mb-1 block font-medium text-zinc-800 dark:text-zinc-200">
                     存储源名称 <span className="text-rose-500">*</span>
                   </label>
                   <input
@@ -652,7 +951,7 @@ export const RemotesView: React.FC<Props> = ({
                     value={remoteName}
                     onChange={(e) => setRemoteName(e.target.value)}
                     placeholder="英文/数字/下划线，例如 alist、my_nas、r2"
-                    className="w-full rounded-lg border border-black/10 dark:border-white/10 bg-white dark:bg-zinc-950 px-3 py-1.5 font-mono text-zinc-900 dark:text-zinc-100 outline-none focus:border-blue-500"
+                    className="w-full rounded-lg border border-black/12 dark:border-white/12 bg-white dark:bg-zinc-950 px-3 py-1.5 font-mono text-zinc-900 dark:text-zinc-100 outline-none focus:border-blue-500"
                   />
                 </div>
 
@@ -698,7 +997,7 @@ export const RemotesView: React.FC<Props> = ({
 
                     {selectedPreset.fields.map((f) => (
                       <div key={f.key}>
-                        <label className="mb-1 block font-medium text-zinc-700 dark:text-zinc-200">
+                        <label className="mb-1 block font-medium text-zinc-800 dark:text-zinc-200">
                           {f.label}{" "}
                           {f.required && (
                             <span className="text-rose-500">*</span>
@@ -711,15 +1010,15 @@ export const RemotesView: React.FC<Props> = ({
                             setParams({ ...params, [f.key]: e.target.value })
                           }
                           placeholder={f.placeholder}
-                          className="w-full rounded-lg border border-black/10 dark:border-white/10 bg-white dark:bg-zinc-950 px-3 py-1.5 text-zinc-900 dark:text-zinc-100 outline-none focus:border-blue-500"
+                          className="w-full rounded-lg border border-black/12 dark:border-white/12 bg-white dark:bg-zinc-950 px-3 py-1.5 text-zinc-900 dark:text-zinc-100 outline-none focus:border-blue-500"
                         />
                       </div>
                     ))}
                   </>
                 ) : selectedProvider ? (
                   <>
-                    <div className="rounded-lg bg-black/[0.03] dark:bg-white/[0.04] px-3 py-2 text-[11px] text-zinc-500 dark:text-zinc-400">
-                      <span className="font-mono font-semibold text-zinc-800 dark:text-zinc-100">
+                    <div className="rounded-lg bg-black/[0.03] dark:bg-white/[0.04] px-3 py-2 text-[11px] text-zinc-600 dark:text-zinc-400">
+                      <span className="font-mono font-semibold text-zinc-900 dark:text-zinc-100">
                         {selectedProvider.name}
                       </span>{" "}
                       — {selectedProvider.description}
@@ -728,7 +1027,7 @@ export const RemotesView: React.FC<Props> = ({
                       .filter((o) => showAdvancedOpts || !o.advanced)
                       .map((opt) => (
                         <div key={opt.name}>
-                          <label className="mb-1 flex items-center justify-between font-medium text-zinc-700 dark:text-zinc-200">
+                          <label className="mb-1 flex items-center justify-between font-medium text-zinc-800 dark:text-zinc-200">
                             <span>
                               <span className="font-mono">{opt.name}</span>
                               {opt.required && (
@@ -736,7 +1035,7 @@ export const RemotesView: React.FC<Props> = ({
                               )}
                             </span>
                             {opt.defaultStr && (
-                              <span className="font-mono text-[10px] text-zinc-400">
+                              <span className="font-mono text-[10px] text-zinc-500">
                                 默认: {opt.defaultStr}
                               </span>
                             )}
@@ -753,8 +1052,10 @@ export const RemotesView: React.FC<Props> = ({
                                     [opt.name]: e.target.value,
                                   })
                                 }
-                                placeholder={opt.defaultStr || opt.help.split("\n")[0]}
-                                className="w-full rounded-lg border border-black/10 dark:border-white/10 bg-white dark:bg-zinc-950 px-3 py-1.5 text-zinc-900 dark:text-zinc-100 outline-none focus:border-blue-500"
+                                placeholder={
+                                  opt.defaultStr || opt.help.split("\n")[0]
+                                }
+                                className="w-full rounded-lg border border-black/12 dark:border-white/12 bg-white dark:bg-zinc-950 px-3 py-1.5 text-zinc-900 dark:text-zinc-100 outline-none focus:border-blue-500"
                               />
                               <datalist
                                 id={`ex-${selectedProvider.name}-${opt.name}`}
@@ -776,8 +1077,10 @@ export const RemotesView: React.FC<Props> = ({
                                   [opt.name]: e.target.value,
                                 })
                               }
-                              placeholder={opt.defaultStr || opt.help.split("\n")[0]}
-                              className="w-full rounded-lg border border-black/10 dark:border-white/10 bg-white dark:bg-zinc-950 px-3 py-1.5 text-zinc-900 dark:text-zinc-100 outline-none focus:border-blue-500"
+                              placeholder={
+                                opt.defaultStr || opt.help.split("\n")[0]
+                              }
+                              className="w-full rounded-lg border border-black/12 dark:border-white/12 bg-white dark:bg-zinc-950 px-3 py-1.5 text-zinc-900 dark:text-zinc-100 outline-none focus:border-blue-500"
                             />
                           )}
                           <p className="mt-0.5 line-clamp-2 text-[11px] text-zinc-500 dark:text-zinc-400">
@@ -821,6 +1124,256 @@ export const RemotesView: React.FC<Props> = ({
         </div>
       )}
 
+      {/* Zero-Knowledge Crypt Vault Wizard Modal */}
+      {cryptOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/35 p-4">
+          <div className="w-full max-w-lg rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-zinc-900 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-black/[0.06] dark:border-white/[0.08] px-5 py-3.5">
+              <div className="flex items-center gap-2">
+                <Shield className="h-4 w-4 text-emerald-500" />
+                <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                  新建零知识透明加密盘（rclone Crypt）
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCryptOpen(false)}
+                className="rounded-lg p-1 text-zinc-400 hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3.5 p-5 text-xs">
+              <div className="rounded-xl bg-emerald-500/8 border border-emerald-500/20 px-3.5 py-2.5 text-[11px] leading-relaxed text-emerald-800 dark:text-emerald-200">
+                所有文件在离开本机前均经 NaCl SecretBox（XSalsa20 + Poly1305）端到端加密。云盘厂商只能看到随机密文，本地挂载后透明读写——**请务必牢记加密密码，丢失无法找回**。
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block font-medium text-zinc-700 dark:text-zinc-200">
+                    1. 选择底层云盘 <span className="text-rose-500">*</span>
+                  </label>
+                  <select
+                    value={cryptBaseRemote}
+                    onChange={(e) => {
+                      setCryptBaseRemote(e.target.value);
+                      if (!cryptName || cryptName.endsWith("_crypt")) {
+                        setCryptName(`${e.target.value}_crypt`);
+                      }
+                    }}
+                    className="w-full rounded-lg border border-black/12 dark:border-white/12 bg-white dark:bg-zinc-950 px-3 py-1.5 outline-none focus:border-emerald-500"
+                  >
+                    {remotes.map((r) => (
+                      <option key={r.name} value={r.name}>
+                        {r.name} ({r.remoteType})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block font-medium text-zinc-700 dark:text-zinc-200">
+                    加密数据存放目录
+                  </label>
+                  <input
+                    type="text"
+                    value={cryptBasePath}
+                    onChange={(e) => setCryptBasePath(e.target.value)}
+                    placeholder="EncryptedVault"
+                    className="w-full rounded-lg border border-black/12 dark:border-white/12 bg-white dark:bg-zinc-950 px-3 py-1.5 font-mono outline-none focus:border-emerald-500"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1 block font-medium text-zinc-700 dark:text-zinc-200">
+                  2. 新加密存储源名称 <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  value={cryptName}
+                  onChange={(e) => setCryptName(e.target.value)}
+                  placeholder="例如：nas_vault"
+                  className="w-full rounded-lg border border-black/12 dark:border-white/12 bg-white dark:bg-zinc-950 px-3 py-1.5 font-mono outline-none focus:border-emerald-500"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block font-medium text-zinc-700 dark:text-zinc-200">
+                    加密主密码 <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="password"
+                    value={cryptPassword}
+                    onChange={(e) => setCryptPassword(e.target.value)}
+                    placeholder="强密码（至少 4 位）"
+                    className="w-full rounded-lg border border-black/12 dark:border-white/12 bg-white dark:bg-zinc-950 px-3 py-1.5 outline-none focus:border-emerald-500"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-medium text-zinc-700 dark:text-zinc-200">
+                    盐值密码 Salt（可选）
+                  </label>
+                  <input
+                    type="password"
+                    value={cryptSalt}
+                    onChange={(e) => setCryptSalt(e.target.value)}
+                    placeholder="增强抗彩虹表能力"
+                    className="w-full rounded-lg border border-black/12 dark:border-white/12 bg-white dark:bg-zinc-950 px-3 py-1.5 outline-none focus:border-emerald-500"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3 items-center">
+                <div>
+                  <label className="mb-1 block font-medium text-zinc-700 dark:text-zinc-200">
+                    文件名加密模式
+                  </label>
+                  <select
+                    value={cryptFilenameEnc}
+                    onChange={(e) =>
+                      setCryptFilenameEnc(
+                        e.target.value as "standard" | "obfuscate" | "off",
+                      )
+                    }
+                    className="w-full rounded-lg border border-black/12 dark:border-white/12 bg-white dark:bg-zinc-950 px-3 py-1.5 outline-none focus:border-emerald-500"
+                  >
+                    <option value="standard">标准加密（推荐，最安全）</option>
+                    <option value="obfuscate">轻量混淆（兼容路径长度限制）</option>
+                    <option value="off">不加密文件名（仅加密内容）</option>
+                  </select>
+                </div>
+                <label className="mt-4 inline-flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={cryptDirEnc}
+                    onChange={(e) => setCryptDirEnc(e.target.checked)}
+                    className="rounded accent-emerald-600"
+                  />
+                  <span className="text-zinc-700 dark:text-zinc-200">
+                    同时加密文件夹名称
+                  </span>
+                </label>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 border-t border-black/[0.06] dark:border-white/[0.08] px-5 py-3">
+              <button
+                type="button"
+                onClick={() => setCryptOpen(false)}
+                className="rounded-lg border border-black/10 dark:border-white/10 px-3 py-1.5 text-xs cursor-pointer"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                disabled={savingCrypt}
+                onClick={() => void handleCreateCrypt(false)}
+                className="rounded-lg border border-emerald-600/30 bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 cursor-pointer"
+              >
+                仅创建
+              </button>
+              <button
+                type="button"
+                disabled={savingCrypt}
+                onClick={() => void handleCreateCrypt(true)}
+                className="rounded-lg bg-emerald-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
+              >
+                {savingCrypt ? "创建中…" : "创建并立即挂载"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Existing Remote Modal */}
+      {editingRemote && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/35 p-4">
+          <div className="flex max-h-[85vh] w-full max-w-lg flex-col rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-zinc-900 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-black/[0.06] dark:border-white/[0.08] px-5 py-3.5">
+              <div className="flex items-center gap-2">
+                <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                  编辑存储源：{editingRemote.name}
+                </span>
+                <span className="rounded-md bg-zinc-500/12 px-2 py-0.5 font-mono text-[11px] uppercase text-zinc-600 dark:text-zinc-300">
+                  {editingRemote.remoteType}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingRemote(null)}
+                className="rounded-lg p-1 text-zinc-400 hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 space-y-3 overflow-y-auto p-5 text-xs">
+              {Object.entries(editParams).map(([k, v]) => {
+                const isSecret = SECRET_KEYS.has(k);
+                return (
+                  <div key={k}>
+                    <label className="mb-1 block font-mono font-medium text-zinc-700 dark:text-zinc-200">
+                      {k}
+                    </label>
+                    <input
+                      type={isSecret ? "password" : "text"}
+                      value={v}
+                      onChange={(e) =>
+                        setEditParams({ ...editParams, [k]: e.target.value })
+                      }
+                      placeholder={isSecret ? "留空保持原密码/凭据不变" : ""}
+                      className="w-full rounded-lg border border-black/12 dark:border-white/12 bg-white dark:bg-zinc-950 px-3 py-1.5 text-zinc-900 dark:text-zinc-100 outline-none focus:border-blue-500"
+                    />
+                  </div>
+                );
+              })}
+
+              <div className="border-t border-black/[0.06] dark:border-white/[0.08] pt-3">
+                <div className="mb-1.5 text-[11px] font-medium text-zinc-500">
+                  新增额外参数（可选）
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    type="text"
+                    value={newParamKey}
+                    onChange={(e) => setNewParamKey(e.target.value)}
+                    placeholder="参数名 (如 bearer_token)"
+                    className="rounded-lg border border-black/12 dark:border-white/12 bg-white dark:bg-zinc-950 px-2.5 py-1.5 font-mono outline-none focus:border-blue-500"
+                  />
+                  <input
+                    type="text"
+                    value={newParamVal}
+                    onChange={(e) => setNewParamVal(e.target.value)}
+                    placeholder="参数值"
+                    className="rounded-lg border border-black/12 dark:border-white/12 bg-white dark:bg-zinc-950 px-2.5 py-1.5 outline-none focus:border-blue-500"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 border-t border-black/[0.06] dark:border-white/[0.08] px-5 py-3">
+              <button
+                type="button"
+                onClick={() => setEditingRemote(null)}
+                className="rounded-lg border border-black/10 dark:border-white/10 px-3 py-1.5 text-xs cursor-pointer"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                disabled={savingEdit}
+                onClick={() => void handleSaveEditRemote()}
+                className="rounded-lg bg-blue-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-50 cursor-pointer"
+              >
+                {savingEdit ? "保存中…" : "保存修改"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Import rclone.conf Modal */}
       {importOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/35 p-4">
@@ -837,16 +1390,26 @@ export const RemotesView: React.FC<Props> = ({
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <div className="p-5">
-              <p className="mb-2 text-xs text-zinc-500 dark:text-zinc-400">
-                将已有 `rclone.conf` 中的区块（如 `[alist]`）直接粘贴到下方，会安全追加到 MoeClone 配置中：
-              </p>
+            <div className="p-5 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs text-zinc-600 dark:text-zinc-400">
+                  选择本地 `rclone.conf` 文件，或直接粘贴配置区块：
+                </p>
+                <button
+                  type="button"
+                  onClick={() => void handlePickImportFile()}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-black/12 dark:border-white/12 px-2.5 py-1 text-xs text-zinc-700 dark:text-zinc-200 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+                >
+                  <FolderOpen className="h-3.5 w-3.5" />
+                  选择文件…
+                </button>
+              </div>
               <textarea
                 rows={8}
                 value={importText}
                 onChange={(e) => setImportText(e.target.value)}
                 placeholder={`[alist]\ntype = webdav\nurl = http://127.0.0.1:5244/dav\nvendor = other\nuser = admin\npass = ...`}
-                className="w-full rounded-xl border border-black/10 dark:border-white/10 bg-white dark:bg-zinc-950 p-3 font-mono text-xs text-zinc-800 dark:text-zinc-100 outline-none focus:border-blue-500"
+                className="w-full rounded-xl border border-black/12 dark:border-white/12 bg-white dark:bg-zinc-950 p-3 font-mono text-xs text-zinc-800 dark:text-zinc-100 outline-none focus:border-blue-500"
               />
             </div>
             <div className="flex justify-end gap-2 border-t border-black/[0.06] dark:border-white/[0.08] px-5 py-3">
