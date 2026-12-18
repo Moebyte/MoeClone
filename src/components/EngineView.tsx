@@ -320,7 +320,7 @@ export const EngineView: React.FC<Props> = ({
                   type="button"
                   disabled={winfspBusy}
                   onClick={() => void handleCheckWinFspUpdate()}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-black/10 dark:border-white/10 px-3 py-1.5 text-xs text-zinc-700 dark:text-zinc-200 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer disabled:opacity-50"
+                  className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-black/10 dark:border-white/10 px-3 py-1.5 text-xs text-zinc-700 dark:text-zinc-200 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer disabled:opacity-50"
                 >
                   <RefreshCw
                     className={`h-3.5 w-3.5 ${winfspBusy ? "animate-spin" : ""}`}
@@ -512,7 +512,7 @@ export const EngineView: React.FC<Props> = ({
                   type="button"
                   disabled={busy || Boolean(isDownloading)}
                   onClick={() => void handleCheckLatest()}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-black/10 dark:border-white/10 px-3 py-1.5 text-xs text-zinc-700 dark:text-zinc-200 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer disabled:opacity-50"
+                  className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-black/10 dark:border-white/10 px-3 py-1.5 text-xs text-zinc-700 dark:text-zinc-200 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer disabled:opacity-50"
                 >
                   <RefreshCw className="h-3.5 w-3.5" />
                   检查官方版本
@@ -522,7 +522,7 @@ export const EngineView: React.FC<Props> = ({
                   type="button"
                   disabled={busy || Boolean(isDownloading)}
                   onClick={() => void handleStartDownload()}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 cursor-pointer disabled:opacity-50"
+                  className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 cursor-pointer disabled:opacity-50"
                 >
                   <CloudDownload className="h-3.5 w-3.5" />
                   {overview?.rcloneExists ? "下载最新内核" : "一键下载安装 rclone"}

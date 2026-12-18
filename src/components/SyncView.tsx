@@ -232,22 +232,22 @@ export const SyncView: React.FC<Props> = ({
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between gap-3">
-        <div>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
           <h2 className="text-base font-semibold text-zinc-900 dark:text-zinc-100">
             文件夹定时同步（Sync / Cron）
           </h2>
           <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
-            由后台守护进程定时直传云端（无需打开盘符），默认开启「历史回收保护」防止误删覆盖
+            后台定时直传云端，默认开启「历史回收保护」防止误删覆盖
           </p>
         </div>
         <button
           type="button"
           onClick={openCreateModal}
           style={{ backgroundColor: accentColor }}
-          className="inline-flex shrink-0 items-center gap-1.5 rounded-lg px-4 py-2 text-[13px] font-medium text-white shadow-xs hover:opacity-90 cursor-pointer"
+          className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-3.5 py-1.5 text-xs font-medium text-white shadow-xs hover:opacity-90 cursor-pointer"
         >
-          <Plus className="h-4 w-4" />
+          <Plus className="h-3.5 w-3.5 shrink-0" />
           新建同步任务
         </button>
       </div>

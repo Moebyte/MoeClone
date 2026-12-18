@@ -459,24 +459,24 @@ export const MountsView: React.FC<Props> = ({
       )}
 
       {/* Action bar */}
-      <div className="flex items-center justify-between">
-        <div>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
           <h2 className="text-base font-semibold text-zinc-900 dark:text-zinc-100">
             本地虚拟磁盘
           </h2>
           <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
-            支持休眠唤醒自动恢复、目录缓存一键刷新与实时限速
+            断线与休眠唤醒自动恢复，支持实时限速与目录刷新
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1.5">
           {transferring.length === 0 && (
             <button
               type="button"
               onClick={() => setTransfersOpen((v) => !v)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-black/10 dark:border-white/10 px-3 py-2 text-[13px] text-zinc-700 dark:text-zinc-200 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
-              title="查看传输活动"
+              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-black/10 dark:border-white/10 bg-white dark:bg-zinc-900 px-2.5 py-1.5 text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+              title="查看实时传输活动"
             >
-              <Activity className="h-3.5 w-3.5" />
+              <Activity className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
               传输队列
             </button>
           )}
@@ -486,11 +486,11 @@ export const MountsView: React.FC<Props> = ({
                 type="button"
                 disabled={refreshingId === "__all__"}
                 onClick={() => void handleRefreshVfs(null, "全部云盘")}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-black/10 dark:border-white/10 px-3 py-2 text-[13px] text-zinc-700 dark:text-zinc-200 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+                className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-black/10 dark:border-white/10 bg-white dark:bg-zinc-900 px-2.5 py-1.5 text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
                 title="立即刷新全部已挂载云盘的目录缓存"
               >
                 <RefreshCw
-                  className={`h-3.5 w-3.5 ${refreshingId === "__all__" ? "animate-spin" : ""}`}
+                  className={`h-3.5 w-3.5 shrink-0 text-zinc-500 ${refreshingId === "__all__" ? "animate-spin" : ""}`}
                 />
                 刷新目录
               </button>
@@ -498,9 +498,9 @@ export const MountsView: React.FC<Props> = ({
                 type="button"
                 onClick={() => void handleUnmountAll()}
                 disabled={busyId === "__all__"}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-black/10 dark:border-white/10 px-3 py-2 text-[13px] font-medium text-zinc-700 dark:text-zinc-200 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+                className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-black/10 dark:border-white/10 bg-white dark:bg-zinc-900 px-2.5 py-1.5 text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-rose-500/10 hover:text-rose-600 cursor-pointer"
               >
-                <Square className="h-3.5 w-3.5" />
+                <Square className="h-3 w-3 shrink-0" />
                 全部卸载
               </button>
             </>
@@ -509,9 +509,9 @@ export const MountsView: React.FC<Props> = ({
             type="button"
             onClick={openCreateModal}
             style={{ backgroundColor: accentColor }}
-            className="inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-[13px] font-medium text-white shadow-xs hover:opacity-90 cursor-pointer"
+            className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-3.5 py-1.5 text-xs font-medium text-white shadow-xs hover:opacity-90 cursor-pointer"
           >
-            <Plus className="h-4 w-4" />
+            <Plus className="h-3.5 w-3.5 shrink-0" />
             新建挂载盘
           </button>
         </div>

@@ -522,8 +522,8 @@ pub fn run_ui(
         .setup(move |app| {
             let win = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                 .title("MoeClone")
-                .inner_size(980.0, 680.0)
-                .min_inner_size(780.0, 560.0)
+                .inner_size(1020.0, 700.0)
+                .min_inner_size(820.0, 580.0)
                 .center()
                 .transparent(true)
                 .visible(false)
