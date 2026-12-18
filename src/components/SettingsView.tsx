@@ -99,10 +99,10 @@ export const SettingsView: React.FC<Props> = ({
   };
 
   return (
-    <div className="space-y-4 text-xs">
+    <div className="space-y-4 text-[13px]">
       {/* Appearance & Startup */}
       <div className={cardCls}>
-        <div className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+        <div className="text-[15px] font-semibold text-zinc-900 dark:text-zinc-100">
           外观与启动
         </div>
 

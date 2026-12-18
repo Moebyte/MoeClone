@@ -12,8 +12,6 @@
     overflow: hidden;
     background: transparent;
     font-family: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
-    font-size: 14px;
-    line-height: 1.45;
     user-select: none;
     /* 保留 Windows 原生 ClearType 次像素渲染，避免 antialiased 导致中文字体发虚偏细 */
     -webkit-font-smoothing: auto;

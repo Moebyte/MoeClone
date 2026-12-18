@@ -461,10 +461,10 @@ export const MountsView: React.FC<Props> = ({
       {/* Action bar */}
       <div className="flex items-center justify-between">
         <div>
-          <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+          <h2 className="text-base font-semibold text-zinc-900 dark:text-zinc-100">
             本地虚拟磁盘
           </h2>
-          <p className="text-xs text-zinc-500 dark:text-zinc-400">
+          <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
             支持休眠唤醒自动恢复、目录缓存一键刷新与实时限速
           </p>
         </div>
@@ -473,7 +473,7 @@ export const MountsView: React.FC<Props> = ({
             <button
               type="button"
               onClick={() => setTransfersOpen((v) => !v)}
-              className="inline-flex items-center gap-1 rounded-lg border border-black/10 dark:border-white/10 px-2.5 py-1.5 text-xs text-zinc-600 dark:text-zinc-300 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-black/10 dark:border-white/10 px-3 py-2 text-[13px] text-zinc-700 dark:text-zinc-200 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
               title="查看传输活动"
             >
               <Activity className="h-3.5 w-3.5" />
@@ -486,7 +486,7 @@ export const MountsView: React.FC<Props> = ({
                 type="button"
                 disabled={refreshingId === "__all__"}
                 onClick={() => void handleRefreshVfs(null, "全部云盘")}
-                className="inline-flex items-center gap-1 rounded-lg border border-black/10 dark:border-white/10 px-2.5 py-1.5 text-xs text-zinc-700 dark:text-zinc-200 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-black/10 dark:border-white/10 px-3 py-2 text-[13px] text-zinc-700 dark:text-zinc-200 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
                 title="立即刷新全部已挂载云盘的目录缓存"
               >
                 <RefreshCw
@@ -498,9 +498,9 @@ export const MountsView: React.FC<Props> = ({
                 type="button"
                 onClick={() => void handleUnmountAll()}
                 disabled={busyId === "__all__"}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-black/10 dark:border-white/10 px-3 py-1.5 text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-black/10 dark:border-white/10 px-3 py-2 text-[13px] font-medium text-zinc-700 dark:text-zinc-200 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
               >
-                <Square className="h-3 w-3" />
+                <Square className="h-3.5 w-3.5" />
                 全部卸载
               </button>
             </>
@@ -509,9 +509,9 @@ export const MountsView: React.FC<Props> = ({
             type="button"
             onClick={openCreateModal}
             style={{ backgroundColor: accentColor }}
-            className="inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-medium text-white shadow-xs hover:opacity-90 cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-[13px] font-medium text-white shadow-xs hover:opacity-90 cursor-pointer"
           >
-            <Plus className="h-3.5 w-3.5" />
+            <Plus className="h-4 w-4" />
             新建挂载盘
           </button>
         </div>
@@ -525,20 +525,20 @@ export const MountsView: React.FC<Props> = ({
           <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-blue-500/12 text-blue-600 dark:text-blue-400">
             <HardDrive className="h-6 w-6" />
           </div>
-          <div className="mt-3 text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+          <div className="mt-3 text-[15px] font-semibold text-zinc-900 dark:text-zinc-100">
             还没有配置本地挂载盘
           </div>
-          <p className="mt-1 max-w-sm text-xs text-zinc-500 dark:text-zinc-400">
+          <p className="mt-1.5 max-w-md text-[13px] text-zinc-500 dark:text-zinc-400">
             {remotes.length === 0
               ? "先添加一个 WebDAV / SFTP / S3 / 网盘存储源，再把它挂载为本地盘符。"
               : "点击下方按钮，将已添加的存储源一键映射为本地盘符。"}
           </p>
-          <div className="mt-4 flex items-center gap-2.5">
+          <div className="mt-5 flex items-center gap-2.5">
             {remotes.length === 0 && (
               <button
                 type="button"
                 onClick={() => onJumpTab("remotes")}
-                className="rounded-lg border border-black/10 dark:border-white/10 px-3.5 py-1.5 text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+                className="rounded-lg border border-black/10 dark:border-white/10 px-4 py-2 text-[13px] font-medium text-zinc-700 dark:text-zinc-200 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
               >
                 去添加存储源
               </button>
@@ -547,9 +547,9 @@ export const MountsView: React.FC<Props> = ({
               type="button"
               onClick={openCreateModal}
               style={{ backgroundColor: accentColor }}
-              className="inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-medium text-white hover:opacity-90 cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-[13px] font-medium text-white hover:opacity-90 cursor-pointer"
             >
-              <Plus className="h-3.5 w-3.5" />
+              <Plus className="h-4 w-4" />
               新建挂载盘
             </button>
           </div>

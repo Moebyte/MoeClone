@@ -661,10 +661,10 @@ export const RemotesView: React.FC<Props> = ({
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+          <h2 className="text-base font-semibold text-zinc-900 dark:text-zinc-100">
             云端与服务器存储源
           </h2>
-          <p className="text-xs text-zinc-500 dark:text-zinc-400">
+          <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
             密码自动加密保存，支持零知识透明加密盘（Crypt）与一键导入导出
           </p>
         </div>
