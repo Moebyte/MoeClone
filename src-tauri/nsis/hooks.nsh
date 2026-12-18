@@ -6,9 +6,10 @@
 !macroend
 
 !macro NSIS_HOOK_POSTUNINSTALL
-  ; Reclaim managed rclone binaries and VFS disk cache automatically
+  ; Reclaim managed rclone binaries, VFS disk cache, and WebView2 EBWebView cache automatically
   RMDir /r "$LOCALAPPDATA\MoeClone\bin"
   RMDir /r "$LOCALAPPDATA\MoeClone\cache"
+  RMDir /r "$LOCALAPPDATA\com.moebyte.moeclone"
 
   ; Ask user whether to also remove mount profiles and encrypted cloud credentials
   IfFileExists "$LOCALAPPDATA\MoeClone\config.toml" ask_clean 0

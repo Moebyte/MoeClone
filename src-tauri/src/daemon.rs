@@ -8,7 +8,7 @@ use std::fs;
 use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -99,6 +99,7 @@ struct SharedCore {
     updater: EngineUpdater,
     ui_child: Mutex<Option<Child>>,
     daemon_hwnd: AtomicU64,
+    cleanup_webview_on_exit: AtomicBool,
     ipc_port: u16,
     ipc_token: String,
     taskbar_created_msg: u32,
@@ -468,6 +469,8 @@ impl SharedCore {
                     }
                 }
 
+                self.cleanup_webview_on_exit.store(true, Ordering::Relaxed);
+
                 let hwnd_raw = self.daemon_hwnd.load(Ordering::Relaxed);
                 if hwnd_raw != 0 {
                     thread::spawn(move || {
@@ -545,6 +548,7 @@ pub fn run_daemon(minimized: bool) {
         updater: EngineUpdater::new(),
         ui_child: Mutex::new(None),
         daemon_hwnd: AtomicU64::new(0),
+        cleanup_webview_on_exit: AtomicBool::new(false),
         ipc_port,
         ipc_token,
         taskbar_created_msg,
@@ -626,6 +630,21 @@ pub fn run_daemon(minimized: bool) {
         let _ = core.rclone.stop();
         if let Some(mut ui) = core.ui_child.lock().take() {
             let _ = ui.kill();
+            let _ = ui.wait();
+        }
+        if core.cleanup_webview_on_exit.load(Ordering::Relaxed) {
+            if let Some(local_app) = dirs::data_local_dir() {
+                let webview_dir = local_app.join("com.moebyte.moeclone");
+                if webview_dir.exists() {
+                    // 等待 msedgewebview2 子进程释放文件句柄，最多重试 ~2 秒
+                    for _ in 0..10 {
+                        if fs::remove_dir_all(&webview_dir).is_ok() || !webview_dir.exists() {
+                            break;
+                        }
+                        thread::sleep(Duration::from_millis(200));
+                    }
+                }
+            }
         }
         let raw = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut WindowCtx;
         if !raw.is_null() {
