@@ -1,0 +1,305 @@
+use std::fs;
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MountProfile {
+    pub id: String,
+    pub name: String,
+    pub remote_name: String,
+    #[serde(default)]
+    pub remote_path: String,
+    pub mount_point: String,
+    #[serde(default)]
+    pub volume_name: String,
+    #[serde(default = "default_true")]
+    pub auto_mount: bool,
+    #[serde(default)]
+    pub read_only: bool,
+    #[serde(default = "default_preset")]
+    pub preset: String, // "office" | "media" | "minimal" | "custom"
+    #[serde(default = "default_vfs_cache_mode")]
+    pub vfs_cache_mode: String, // "off" | "minimal" | "writes" | "full"
+    #[serde(default = "default_vfs_cache_max_size")]
+    pub vfs_cache_max_size: String,
+    #[serde(default = "default_vfs_cache_max_age")]
+    pub vfs_cache_max_age: String,
+    #[serde(default = "default_dir_cache_time")]
+    pub dir_cache_time: String,
+    #[serde(default = "default_chunk_size")]
+    pub vfs_read_chunk_size: String,
+    #[serde(default)]
+    pub network_mode: bool,
+}
+
+impl MountProfile {
+    pub fn apply_preset_if_needed(&mut self) {
+        match self.preset.as_str() {
+            "office" => {
+                self.vfs_cache_mode = "full".to_string();
+                self.vfs_cache_max_size = "10G".to_string();
+                self.vfs_cache_max_age = "24h".to_string();
+                self.dir_cache_time = "5m".to_string();
+                self.vfs_read_chunk_size = "32M".to_string();
+            }
+            "media" => {
+                self.vfs_cache_mode = "full".to_string();
+                self.vfs_cache_max_size = "20G".to_string();
+                self.vfs_cache_max_age = "6h".to_string();
+                self.dir_cache_time = "15m".to_string();
+                self.vfs_read_chunk_size = "64M".to_string();
+            }
+            "minimal" => {
+                self.vfs_cache_mode = "writes".to_string();
+                self.vfs_cache_max_size = "2G".to_string();
+                self.vfs_cache_max_age = "1h".to_string();
+                self.dir_cache_time = "5m".to_string();
+                self.vfs_read_chunk_size = "16M".to_string();
+            }
+            _ => {}
+        }
+    }
+
+    pub fn sanitize(&mut self) {
+        self.name = self.name.trim().to_string();
+        self.remote_name = self.remote_name.trim().trim_end_matches(':').to_string();
+        self.remote_path = self.remote_path.trim().trim_start_matches('/').to_string();
+        self.mount_point = self.mount_point.trim().to_string();
+        if self.mount_point.len() == 1 && self.mount_point.chars().all(|c| c.is_ascii_alphabetic())
+        {
+            self.mount_point = format!("{}:", self.mount_point.to_ascii_uppercase());
+        } else if self.mount_point.len() == 2 && self.mount_point.ends_with(':') {
+            self.mount_point = self.mount_point.to_ascii_uppercase();
+        }
+        if self.volume_name.trim().is_empty() {
+            self.volume_name = if self.name.is_empty() {
+                self.remote_name.clone()
+            } else {
+                self.name.clone()
+            };
+        }
+        self.apply_preset_if_needed();
+    }
+
+    pub fn fs_spec(&self) -> String {
+        if self.remote_path.is_empty() {
+            format!("{}:", self.remote_name)
+        } else {
+            format!("{}:{}", self.remote_name, self.remote_path)
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppConfig {
+    #[serde(default = "default_theme")]
+    pub theme: String, // "system" | "light" | "dark"
+    #[serde(default)]
+    pub auto_start: bool,
+    #[serde(default = "default_true")]
+    pub auto_start_engine: bool,
+    #[serde(default)]
+    pub custom_rclone_path: String,
+    #[serde(default)]
+    pub custom_rclone_conf_path: String,
+    #[serde(default)]
+    pub cache_dir: String,
+    #[serde(default = "default_go_mem_limit")]
+    pub go_mem_limit_mb: u32,
+    #[serde(default = "default_buffer_size")]
+    pub global_buffer_size: String,
+    #[serde(default = "default_proxy_mode")]
+    pub proxy_mode: String, // "system" | "direct" | "custom"
+    #[serde(default)]
+    pub custom_proxy_url: String,
+    #[serde(default = "default_update_repo")]
+    pub update_repo: String,
+    #[serde(default)]
+    pub mounts: Vec<MountProfile>,
+}
+
+fn default_true() -> bool {
+    true
+}
+fn default_theme() -> String {
+    "system".to_string()
+}
+fn default_preset() -> String {
+    "office".to_string()
+}
+fn default_vfs_cache_mode() -> String {
+    "full".to_string()
+}
+fn default_vfs_cache_max_size() -> String {
+    "10G".to_string()
+}
+fn default_vfs_cache_max_age() -> String {
+    "24h".to_string()
+}
+fn default_dir_cache_time() -> String {
+    "5m".to_string()
+}
+fn default_chunk_size() -> String {
+    "32M".to_string()
+}
+fn default_go_mem_limit() -> u32 {
+    128
+}
+fn default_buffer_size() -> String {
+    "16M".to_string()
+}
+fn default_proxy_mode() -> String {
+    "system".to_string()
+}
+fn default_update_repo() -> String {
+    "Moebyte/MoeClone".to_string()
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            theme: default_theme(),
+            auto_start: false,
+            auto_start_engine: true,
+            custom_rclone_path: String::new(),
+            custom_rclone_conf_path: String::new(),
+            cache_dir: String::new(),
+            go_mem_limit_mb: default_go_mem_limit(),
+            global_buffer_size: default_buffer_size(),
+            proxy_mode: default_proxy_mode(),
+            custom_proxy_url: String::new(),
+            update_repo: default_update_repo(),
+            mounts: Vec::new(),
+        }
+    }
+}
+
+impl AppConfig {
+    pub fn sanitize(&mut self) {
+        if !matches!(self.theme.as_str(), "system" | "light" | "dark") {
+            self.theme = "system".to_string();
+        }
+        if !matches!(self.proxy_mode.as_str(), "system" | "direct" | "custom") {
+            self.proxy_mode = "system".to_string();
+        }
+        self.go_mem_limit_mb = self.go_mem_limit_mb.clamp(64, 4096);
+        if self.global_buffer_size.trim().is_empty() {
+            self.global_buffer_size = "16M".to_string();
+        }
+        self.custom_rclone_path = self.custom_rclone_path.trim().to_string();
+        self.custom_rclone_conf_path = self.custom_rclone_conf_path.trim().to_string();
+        self.cache_dir = self.cache_dir.trim().to_string();
+        self.custom_proxy_url = self.custom_proxy_url.trim().to_string();
+        if self.update_repo.trim().is_empty() {
+            self.update_repo = default_update_repo();
+        }
+        for m in &mut self.mounts {
+            m.sanitize();
+        }
+    }
+
+    pub fn data_dir() -> PathBuf {
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(dir) = exe.parent() {
+                if dir.join("portable").exists() || dir.join("portable.txt").exists() {
+                    return dir.join("data");
+                }
+            }
+        }
+        dirs::data_local_dir()
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join("MoeClone")
+    }
+
+    pub fn is_portable() -> bool {
+        std::env::current_exe()
+            .ok()
+            .and_then(|p| {
+                p.parent()
+                    .map(|d| d.join("portable").exists() || d.join("portable.txt").exists())
+            })
+            .unwrap_or(false)
+    }
+
+    pub fn config_path() -> PathBuf {
+        Self::data_dir().join("config.toml")
+    }
+
+    pub fn managed_bin_dir() -> PathBuf {
+        Self::data_dir().join("bin")
+    }
+
+    pub fn managed_rclone_path() -> PathBuf {
+        Self::managed_bin_dir().join("rclone.exe")
+    }
+
+    pub fn backup_rclone_path() -> PathBuf {
+        Self::managed_bin_dir().join("rclone.old.exe")
+    }
+
+    pub fn staged_rclone_path() -> PathBuf {
+        Self::managed_bin_dir().join("rclone.new.exe")
+    }
+
+    pub fn effective_rclone_path(&self) -> PathBuf {
+        if !self.custom_rclone_path.is_empty() {
+            PathBuf::from(&self.custom_rclone_path)
+        } else {
+            Self::managed_rclone_path()
+        }
+    }
+
+    pub fn effective_rclone_conf_path(&self) -> PathBuf {
+        if !self.custom_rclone_conf_path.is_empty() {
+            PathBuf::from(&self.custom_rclone_conf_path)
+        } else {
+            Self::data_dir().join("rclone.conf")
+        }
+    }
+
+    pub fn effective_cache_dir(&self) -> PathBuf {
+        if !self.cache_dir.is_empty() {
+            PathBuf::from(&self.cache_dir)
+        } else {
+            Self::data_dir().join("cache")
+        }
+    }
+
+    pub fn resolved_proxy_url(&self) -> Option<String> {
+        match self.proxy_mode.as_str() {
+            "direct" => None,
+            "custom" => {
+                let s = self.custom_proxy_url.trim();
+                if s.is_empty() {
+                    None
+                } else {
+                    Some(s.to_string())
+                }
+            }
+            _ => crate::theme::read_system_proxy(),
+        }
+    }
+
+    pub fn load() -> Self {
+        let path = Self::config_path();
+        let mut cfg = fs::read_to_string(&path)
+            .ok()
+            .and_then(|s| toml::from_str::<Self>(&s).ok())
+            .unwrap_or_default();
+        cfg.sanitize();
+        cfg
+    }
+
+    pub fn save(&self) -> Result<(), String> {
+        let path = Self::config_path();
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("创建配置目录失败: {e}"))?;
+        }
+        let content =
+            toml::to_string_pretty(self).map_err(|e| format!("序列化配置失败: {e}"))?;
+        fs::write(&path, content).map_err(|e| format!("写入配置文件失败: {e}"))
+    }
+}
