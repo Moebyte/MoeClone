@@ -199,9 +199,17 @@ impl IpcClient {
     }
 
     pub fn call(&self, command: IpcCommand) -> Result<serde_json::Value, String> {
+        self.call_with_timeout(command, Duration::from_secs(60))
+    }
+
+    pub fn call_with_timeout(
+        &self,
+        command: IpcCommand,
+        read_timeout: Duration,
+    ) -> Result<serde_json::Value, String> {
         let mut stream = TcpStream::connect(("127.0.0.1", self.port))
             .map_err(|e| format!("无法连接 MoeClone 后台守护进程: {e}"))?;
-        let _ = stream.set_read_timeout(Some(Duration::from_secs(60)));
+        let _ = stream.set_read_timeout(Some(read_timeout));
         let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
 
         let req = IpcRequest {

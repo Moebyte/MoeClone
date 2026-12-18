@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::io::Read;
 use std::os::windows::process::CommandExt;
+use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 
@@ -80,13 +81,97 @@ fn build_agent(cfg: &AppConfig) -> ureq::Agent {
     let mut builder = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(12))
         .timeout_read(Duration::from_secs(90))
-        .user_agent("MoeClone-Updater/0.2");
+        .user_agent(concat!("MoeClone-Updater/", env!("CARGO_PKG_VERSION")));
     if let Some(proxy_url) = cfg.resolved_proxy_url() {
         if let Ok(proxy) = ureq::Proxy::new(&proxy_url) {
             builder = builder.proxy(proxy);
         }
     }
     builder.build()
+}
+
+fn ps_escape(s: &str) -> String {
+    s.replace('\'', "''")
+}
+
+pub fn build_portable_swap_script(
+    asset_path: &Path,
+    extract_dir: &Path,
+    install_dir: &Path,
+    target_exe: &Path,
+    stage_dir: &Path,
+) -> String {
+    format!(
+        "\u{FEFF}$ErrorActionPreference = 'Stop'\n\
+         $zip = '{zip}'\n\
+         $ext = '{ext}'\n\
+         $dst = '{dst}'\n\
+         $exe = [System.IO.Path]::GetFullPath('{exe}')\n\
+         $exeName = [System.IO.Path]::GetFileName($exe).Replace(\"'\", \"''\")\n\
+         $stage = '{stage}'\n\
+         $logPath = Join-Path $stage 'update_error.log'\n\
+         function Get-MatchingProcs {{\n\
+           try {{\n\
+             return @(Get-CimInstance Win32_Process -Filter \"Name='$exeName'\" -ErrorAction SilentlyContinue | Where-Object {{ $_.ExecutablePath -and ([System.IO.Path]::GetFullPath($_.ExecutablePath).Equals($exe, [System.StringComparison]::OrdinalIgnoreCase)) }})\n\
+           }} catch {{\n\
+             return @()\n\
+           }}\n\
+         }}\n\
+         try {{\n\
+           Expand-Archive -LiteralPath $zip -DestinationPath $ext -Force\n\
+           $newExe = Join-Path $ext 'moeclone.exe'\n\
+           if (-not (Test-Path -LiteralPath $newExe)) {{ throw '更新包中未找到 moeclone.exe' }}\n\
+           for ($w = 0; $w -lt 20; $w++) {{\n\
+             if ((Get-MatchingProcs).Count -eq 0) {{ break }}\n\
+             Start-Sleep -Milliseconds 300\n\
+           }}\n\
+           $stuck = Get-MatchingProcs\n\
+           if ($stuck.Count -gt 0) {{\n\
+             foreach ($p in $stuck) {{\n\
+               Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue\n\
+             }}\n\
+             for ($w = 0; $w -lt 15; $w++) {{\n\
+               if ((Get-MatchingProcs).Count -eq 0) {{ break }}\n\
+               Start-Sleep -Milliseconds 250\n\
+             }}\n\
+           }}\n\
+           $copied = $false\n\
+           $lastErr = ''\n\
+           for ($i = 0; $i -lt 40; $i++) {{\n\
+             try {{\n\
+               Copy-Item -LiteralPath $newExe -Destination $exe -Force\n\
+               if ((Get-Item -LiteralPath $exe).Length -eq (Get-Item -LiteralPath $newExe).Length) {{\n\
+                 $copied = $true\n\
+                 break\n\
+               }}\n\
+             }} catch {{\n\
+               $lastErr = $_.Exception.Message\n\
+               Start-Sleep -Milliseconds 300\n\
+             }}\n\
+           }}\n\
+           if (-not $copied) {{ throw \"无法替换 moeclone.exe（可能仍被占用）: $lastErr\" }}\n\
+           foreach ($f in @('README.md', 'LICENSE')) {{\n\
+             $srcF = Join-Path $ext $f\n\
+             if (Test-Path -LiteralPath $srcF) {{ Copy-Item -LiteralPath $srcF -Destination (Join-Path $dst $f) -Force -ErrorAction SilentlyContinue }}\n\
+           }}\n\
+           Start-Process -FilePath $exe -WorkingDirectory $dst\n\
+           Start-Sleep -Seconds 2\n\
+           Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue\n\
+         }} catch {{\n\
+           $msg = \"MoeClone 自动更新失败: $($_.Exception.Message)\"\n\
+           try {{ Set-Content -LiteralPath $logPath -Value $msg -Encoding UTF8 }} catch {{}}\n\
+           try {{\n\
+             Add-Type -AssemblyName PresentationFramework -ErrorAction SilentlyContinue\n\
+             [System.Windows.MessageBox]::Show(\"$msg`n`n更新包已保留在: $stage\", 'MoeClone 更新失败', 'OK', 'Warning') | Out-Null\n\
+           }} catch {{}}\n\
+           exit 1\n\
+         }}\n",
+        zip = ps_escape(&asset_path.display().to_string()),
+        ext = ps_escape(&extract_dir.display().to_string()),
+        dst = ps_escape(&install_dir.display().to_string()),
+        exe = ps_escape(&target_exe.display().to_string()),
+        stage = ps_escape(&stage_dir.display().to_string()),
+    )
 }
 
 fn download_bytes(agent: &ureq::Agent, url: &str, max_bytes: usize) -> Result<Vec<u8>, String> {
@@ -173,34 +258,12 @@ pub fn download_verify_and_stage_update(
         let extract_dir = stage_dir.join("extract");
         let script_path = stage_dir.join("apply_portable_update.ps1");
 
-        let ps_script = format!(
-            "$ErrorActionPreference = 'Stop'\n\
-             $zip = '{}'\n\
-             $ext = '{}'\n\
-             $dst = '{}'\n\
-             $exe = Join-Path $dst 'moeclone.exe'\n\
-             Expand-Archive -Path $zip -DestinationPath $ext -Force\n\
-             $newExe = Join-Path $ext 'moeclone.exe'\n\
-             if (-not (Test-Path $newExe)) {{ exit 1 }}\n\
-             for ($i = 0; $i -lt 50; $i++) {{\n\
-               try {{\n\
-                 Copy-Item $newExe $exe -Force\n\
-                 break\n\
-               }} catch {{\n\
-                 Start-Sleep -Milliseconds 300\n\
-               }}\n\
-             }}\n\
-             foreach ($f in @('README.md', 'LICENSE')) {{\n\
-               $srcF = Join-Path $ext $f\n\
-               if (Test-Path $srcF) {{ Copy-Item $srcF (Join-Path $dst $f) -Force -ErrorAction SilentlyContinue }}\n\
-             }}\n\
-             Start-Process -FilePath $exe\n\
-             Start-Sleep -Seconds 2\n\
-             Remove-Item -Recurse -Force '{}' -ErrorAction SilentlyContinue\n",
-            asset_path.display().to_string().replace('\'', "''"),
-            extract_dir.display().to_string().replace('\'', "''"),
-            install_dir.display().to_string().replace('\'', "''"),
-            stage_dir.display().to_string().replace('\'', "''"),
+        let ps_script = build_portable_swap_script(
+            &asset_path,
+            &extract_dir,
+            install_dir,
+            &current_exe,
+            &stage_dir,
         );
         fs::write(&script_path, ps_script)
             .map_err(|e| format!("写入便携版替换脚本失败: {e}"))?;
@@ -247,5 +310,19 @@ mod tests {
             .unwrap(),
             "https://gh-proxy.com/https://github.com/Moebyte/MoeClone/releases/download/v0.2.0/a.zip"
         );
+    }
+
+    #[test]
+    fn test_portable_swap_script_generation() {
+        let script = build_portable_swap_script(
+            Path::new("D:\\Temp\\pkg.zip"),
+            Path::new("D:\\Temp\\extract"),
+            Path::new("D:\\App's\\MoeClone"),
+            Path::new("D:\\App's\\MoeClone\\moeclone.exe"),
+            Path::new("D:\\Temp"),
+        );
+        assert!(script.contains("D:\\App''s\\MoeClone"));
+        assert!(script.contains("Stop-Process -Id $p.ProcessId -Force"));
+        assert!(script.contains("if (-not $copied)"));
     }
 }

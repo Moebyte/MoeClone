@@ -30,10 +30,10 @@ use windows::Win32::UI::HiDpi::{
 use windows::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, CreateWindowExW, DefWindowProcW, DispatchMessageW, FindWindowW,
     GetMessageW, GetWindowLongPtrW, MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassW,
-    RegisterWindowMessageW, SetForegroundWindow, SetWindowLongPtrW, ShowWindow, TranslateMessage,
-    ASFW_ANY, GWLP_USERDATA, IDYES, MB_ICONWARNING, MB_YESNO, MSG, SW_RESTORE, WINDOW_EX_STYLE,
-    WINDOW_STYLE, WM_APP, WM_ENDSESSION, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_POWERBROADCAST,
-    WM_RBUTTONUP, WNDCLASSW,
+    RegisterWindowMessageW, SetForegroundWindow, SetWindowLongPtrW, ShowWindowAsync,
+    TranslateMessage, ASFW_ANY, GWLP_USERDATA, IDYES, MB_ICONWARNING, MB_YESNO, MSG, SW_RESTORE,
+    WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_ENDSESSION, WM_LBUTTONDBLCLK, WM_LBUTTONUP,
+    WM_POWERBROADCAST, WM_RBUTTONUP, WNDCLASSW,
 };
 
 use crate::app_updater;
@@ -106,6 +106,7 @@ struct SharedCore {
     updater: EngineUpdater,
     ui_child: Mutex<Option<Child>>,
     daemon_hwnd: AtomicU64,
+    shutting_down: AtomicBool,
     cleanup_webview_on_exit: AtomicBool,
     last_resume_heal: Mutex<Option<Instant>>,
     ipc_port: u16,
@@ -120,16 +121,16 @@ impl SharedCore {
         let mut guard = self.ui_child.lock();
         if let Some(ref mut child) = *guard {
             if let Ok(None) = child.try_wait() {
-                // 已有 UI 窗口，尝试激活置顶
-                unsafe {
+                // 已有 UI 窗口：在后台线程异步置顶，绝不在守护进程主消息线程中同步调用 ShowWindow，
+                // 避免跨进程 SendMessage 与 WebView2/UI 线程互锁导致守护进程消息循环假死。
+                thread::spawn(|| unsafe {
                     if let Ok(hwnd) = FindWindowW(PCWSTR::null(), w!("MoeClone")) {
                         if !hwnd.0.is_null() {
-                            let _ = ShowWindow(hwnd, SW_RESTORE);
+                            let _ = ShowWindowAsync(hwnd, SW_RESTORE);
                             let _ = SetForegroundWindow(hwnd);
-                            return;
                         }
                     }
-                }
+                });
                 return;
             }
         }
@@ -160,7 +161,73 @@ impl SharedCore {
         }
     }
 
-    fn handle_ipc(&self, cmd: IpcCommand) -> Result<serde_json::Value, String> {
+    fn perform_graceful_shutdown(&self) {
+        if self.shutting_down.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        // 先终止 UI 子进程，确保其尽快释放 moeclone.exe 文件句柄
+        if let Some(mut ui) = self.ui_child.lock().take() {
+            let _ = ui.kill();
+            let _ = ui.wait();
+        }
+        self.sync_mgr.stop_all();
+        let _ = self.rclone.stop();
+        if self.cleanup_webview_on_exit.load(Ordering::Relaxed) {
+            if let Some(local_app) = dirs::data_local_dir() {
+                let webview_dir = local_app.join("com.moebyte.moeclone");
+                if webview_dir.exists() {
+                    // 等待 msedgewebview2 子进程释放文件句柄，最多重试 ~2 秒
+                    for _ in 0..10 {
+                        if fs::remove_dir_all(&webview_dir).is_ok() || !webview_dir.exists() {
+                            break;
+                        }
+                        thread::sleep(Duration::from_millis(200));
+                    }
+                }
+            }
+        }
+    }
+
+    fn schedule_graceful_exit(self: &Arc<Self>, delay_ms: u64) {
+        let core = self.clone();
+        thread::Builder::new()
+            .name("moeclone-shutdown".to_string())
+            .spawn(move || {
+                thread::sleep(Duration::from_millis(delay_ms));
+                let hwnd_raw = core.daemon_hwnd.load(Ordering::Acquire);
+                if hwnd_raw != 0 {
+                    unsafe {
+                        let _ = PostMessageW(
+                            HWND(hwnd_raw as *mut _),
+                            WM_GRACEFUL_QUIT_MSG,
+                            WPARAM(0),
+                            LPARAM(0),
+                        );
+                    }
+                }
+
+                // 等待主消息循环响应并进入正常退出流程；若消息循环被托盘菜单等阻塞，1.5 秒后直接接管优雅退出
+                let wait_deadline = Instant::now() + Duration::from_millis(1500);
+                while Instant::now() < wait_deadline {
+                    if core.shutting_down.load(Ordering::Acquire) {
+                        break;
+                    }
+                    thread::sleep(Duration::from_millis(50));
+                }
+
+                if !core.shutting_down.load(Ordering::Acquire) {
+                    core.perform_graceful_shutdown();
+                    std::process::exit(0);
+                } else {
+                    // 兜底：若主线程清理异常卡住超过 8 秒，强制结束进程确保不会锁住安装包替换
+                    thread::sleep(Duration::from_secs(8));
+                    std::process::exit(0);
+                }
+            })
+            .ok();
+    }
+
+    fn handle_ipc(self: &Arc<Self>, cmd: IpcCommand) -> Result<serde_json::Value, String> {
         match cmd {
             IpcCommand::GetConfig => {
                 let mut cfg = self.config.read().clone();
@@ -529,21 +596,7 @@ impl SharedCore {
                 }
 
                 self.cleanup_webview_on_exit.store(true, Ordering::Relaxed);
-
-                let hwnd_raw = self.daemon_hwnd.load(Ordering::Relaxed);
-                if hwnd_raw != 0 {
-                    thread::spawn(move || {
-                        thread::sleep(Duration::from_millis(250));
-                        unsafe {
-                            let _ = PostMessageW(
-                                HWND(hwnd_raw as *mut _),
-                                WM_GRACEFUL_QUIT_MSG,
-                                WPARAM(0),
-                                LPARAM(0),
-                            );
-                        }
-                    });
-                }
+                self.schedule_graceful_exit(250);
                 Ok(json!({ "cleaned": true }))
             }
             IpcCommand::InstallAppUpdate(req) => {
@@ -556,20 +609,7 @@ impl SharedCore {
                 }
                 let cfg = self.config.read().clone();
                 let res = app_updater::download_verify_and_stage_update(&cfg, &req)?;
-                let hwnd_raw = self.daemon_hwnd.load(Ordering::Relaxed);
-                if hwnd_raw != 0 {
-                    thread::spawn(move || {
-                        thread::sleep(Duration::from_millis(350));
-                        unsafe {
-                            let _ = PostMessageW(
-                                HWND(hwnd_raw as *mut _),
-                                WM_GRACEFUL_QUIT_MSG,
-                                WPARAM(0),
-                                LPARAM(0),
-                            );
-                        }
-                    });
-                }
+                self.schedule_graceful_exit(350);
                 serde_json::to_value(res).map_err(|e| e.to_string())
             }
             IpcCommand::GetSyncStates => {
@@ -698,6 +738,7 @@ pub fn run_daemon(minimized: bool) {
         updater: EngineUpdater::new(),
         ui_child: Mutex::new(None),
         daemon_hwnd: AtomicU64::new(0),
+        shutting_down: AtomicBool::new(false),
         cleanup_webview_on_exit: AtomicBool::new(false),
         last_resume_heal: Mutex::new(None),
         ipc_port,
@@ -757,7 +798,8 @@ pub fn run_daemon(minimized: bool) {
         return;
     }
 
-    core.daemon_hwnd.store(hwnd.0 as usize as u64, Ordering::Relaxed);
+    core.daemon_hwnd
+        .store(hwnd.0 as usize as u64, Ordering::Release);
 
     let tray = NativeTray::new(hwnd);
     let ctx = Box::new(WindowCtx {
@@ -786,32 +828,13 @@ pub fn run_daemon(minimized: bool) {
             DispatchMessageW(&msg);
         }
 
-        // 退出清理
-        core.sync_mgr.stop_all();
-        let _ = core.rclone.stop();
-        if let Some(mut ui) = core.ui_child.lock().take() {
-            let _ = ui.kill();
-            let _ = ui.wait();
-        }
-        if core.cleanup_webview_on_exit.load(Ordering::Relaxed) {
-            if let Some(local_app) = dirs::data_local_dir() {
-                let webview_dir = local_app.join("com.moebyte.moeclone");
-                if webview_dir.exists() {
-                    // 等待 msedgewebview2 子进程释放文件句柄，最多重试 ~2 秒
-                    for _ in 0..10 {
-                        if fs::remove_dir_all(&webview_dir).is_ok() || !webview_dir.exists() {
-                            break;
-                        }
-                        thread::sleep(Duration::from_millis(200));
-                    }
-                }
-            }
-        }
+        // 退出清理（先移除托盘图标并执行幂等优雅停机）
         let raw = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut WindowCtx;
         if !raw.is_null() {
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
             drop(Box::from_raw(raw));
         }
+        core.perform_graceful_shutdown();
     }
 }
 

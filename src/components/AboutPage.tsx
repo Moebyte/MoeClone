@@ -87,7 +87,7 @@ export const AboutPage: React.FC<Props> = ({
     }
   }, [autoCheckOnMount]);
 
-  const currentVersion = runtime?.version || "0.2.0";
+  const currentVersion = runtime?.version || "0.3.1";
   const repoSlug = (config.updateRepo || "Moebyte/MoeClone").trim();
 
   const openUrl = (url: string) => {

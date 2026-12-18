@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::os::windows::process::CommandExt;
 use std::process::Command;
+use std::time::Duration;
 
 use serde::Serialize;
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
@@ -362,19 +363,50 @@ fn get_storage_breakdown(state: tauri::State<'_, UiState>) -> Result<serde_json:
 }
 
 #[tauri::command]
-fn cleanup_and_quit(
+async fn cleanup_and_quit(
+    app: tauri::AppHandle,
     state: tauri::State<'_, UiState>,
     delete_configs: bool,
 ) -> Result<serde_json::Value, String> {
-    ipc_or_err(&state)?.call(IpcCommand::CleanupAndQuit { delete_configs })
+    let client = ipc_or_err(&state)?.clone();
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        client.call_with_timeout(
+            IpcCommand::CleanupAndQuit { delete_configs },
+            Duration::from_secs(90),
+        )
+    })
+    .await
+    .map_err(|e| format!("清理任务异常中止: {e}"))??;
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(250));
+        handle.exit(0);
+    });
+    Ok(res)
 }
 
 #[tauri::command]
-fn install_release_update(
+async fn install_release_update(
+    app: tauri::AppHandle,
     state: tauri::State<'_, UiState>,
     request: AppUpdateInstallRequest,
 ) -> Result<serde_json::Value, String> {
-    ipc_or_err(&state)?.call(IpcCommand::InstallAppUpdate(request))
+    let client = ipc_or_err(&state)?.clone();
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        client.call_with_timeout(
+            IpcCommand::InstallAppUpdate(request),
+            Duration::from_secs(180),
+        )
+    })
+    .await
+    .map_err(|e| format!("更新任务异常中止: {e}"))??;
+    // 主动优雅退出 UI 进程，释放 moeclone.exe 句柄，配合守护进程完成无缝替换
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        handle.exit(0);
+    });
+    Ok(res)
 }
 
 #[tauri::command]
