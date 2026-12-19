@@ -26,6 +26,7 @@ import type {
   ProviderSummary,
   RemoteEntry,
 } from "../types";
+import { useI18n } from "../i18n";
 
 interface Props {
   overview: EngineOverview | null;
@@ -354,6 +355,7 @@ export const RemotesView: React.FC<Props> = ({
   onJumpEngine,
   onNotify,
 }) => {
+  const { t } = useI18n();
   const [testingName, setTestingName] = useState<string | null>(null);
   const [wizardOpen, setWizardOpen] = useState(false);
   const [wizardMode, setWizardMode] = useState<"quick" | "all">("quick");
@@ -726,10 +728,10 @@ export const RemotesView: React.FC<Props> = ({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
           <h2 className="text-base font-semibold text-zinc-900 dark:text-zinc-100">
-            云端与服务器存储源
+            {t.remotes.title}
           </h2>
           <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
-            密码自动加密保存，支持透明加密盘与一键导入导出
+            {t.remotes.desc}
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
@@ -739,7 +741,7 @@ export const RemotesView: React.FC<Props> = ({
             className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-black/10 dark:border-white/10 bg-white dark:bg-zinc-900 px-2.5 py-1.5 text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
           >
             <FileUp className="h-3.5 w-3.5 shrink-0" />
-            导入
+            {t.remotes.importBtn}
           </button>
           {remotes.length > 0 && (
             <button
@@ -748,7 +750,7 @@ export const RemotesView: React.FC<Props> = ({
               className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-black/10 dark:border-white/10 bg-white dark:bg-zinc-900 px-2.5 py-1.5 text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
             >
               <Download className="h-3.5 w-3.5 shrink-0" />
-              导出
+              {t.remotes.exportBtn}
             </button>
           )}
           {remotes.length > 0 && (
@@ -758,7 +760,7 @@ export const RemotesView: React.FC<Props> = ({
               className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-emerald-600/30 bg-emerald-500/10 px-2.5 py-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 cursor-pointer"
             >
               <Shield className="h-3.5 w-3.5 shrink-0" />
-              透明加密盘
+              {t.remotes.cryptBtn}
             </button>
           )}
           <button
@@ -768,7 +770,7 @@ export const RemotesView: React.FC<Props> = ({
             className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-3.5 py-1.5 text-xs font-medium text-white shadow-xs hover:opacity-90 cursor-pointer"
           >
             <Plus className="h-3.5 w-3.5 shrink-0" />
-            添加存储源
+            {t.remotes.addBtn}
           </button>
         </div>
       </div>
@@ -781,7 +783,7 @@ export const RemotesView: React.FC<Props> = ({
             <Server className="h-6 w-6" />
           </div>
           <div className="mt-3 text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-            暂无已添加的存储源
+            {t.remotes.emptyTitle}
           </div>
           <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
             内置 AList / 群晖·飞牛 NAS / R2 / 阿里云 OSS / 腾讯云 COS / SFTP / OneDrive 等快捷模板

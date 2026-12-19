@@ -188,10 +188,18 @@ impl SyncJob {
 pub struct AppConfig {
     #[serde(default = "default_theme")]
     pub theme: String, // "system" | "light" | "dark"
+    #[serde(default = "default_language")]
+    pub language: String, // "system" | "zh_cn" | "en_us"
     #[serde(default)]
     pub auto_start: bool,
     #[serde(default = "default_true")]
     pub auto_start_engine: bool,
+    #[serde(default)]
+    pub explorer_menu: bool,
+    #[serde(default = "default_true")]
+    pub dirty_upload_warning: bool,
+    #[serde(default)]
+    pub onboarding_completed: bool,
     #[serde(default)]
     pub custom_rclone_path: String,
     #[serde(default)]
@@ -222,6 +230,9 @@ fn default_true() -> bool {
     true
 }
 fn default_theme() -> String {
+    "system".to_string()
+}
+fn default_language() -> String {
     "system".to_string()
 }
 fn default_preset() -> String {
@@ -282,8 +293,12 @@ impl Default for AppConfig {
     fn default() -> Self {
         Self {
             theme: default_theme(),
+            language: default_language(),
             auto_start: false,
             auto_start_engine: true,
+            explorer_menu: false,
+            dirty_upload_warning: true,
+            onboarding_completed: false,
             custom_rclone_path: String::new(),
             custom_rclone_conf_path: String::new(),
             cache_dir: String::new(),
@@ -304,6 +319,9 @@ impl AppConfig {
     pub fn sanitize(&mut self) {
         if !matches!(self.theme.as_str(), "system" | "light" | "dark") {
             self.theme = "system".to_string();
+        }
+        if !matches!(self.language.as_str(), "system" | "zh_cn" | "en_us") {
+            self.language = "system".to_string();
         }
         if !matches!(self.proxy_mode.as_str(), "system" | "direct" | "custom") {
             self.proxy_mode = "system".to_string();

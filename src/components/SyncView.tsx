@@ -27,6 +27,7 @@ import type {
   SyncJob,
   SyncJobRuntimeState,
 } from "../types";
+import { useI18n } from "../i18n";
 
 interface Props {
   config: AppConfig;
@@ -143,6 +144,7 @@ export const SyncView: React.FC<Props> = ({
   onJumpTab,
   onNotify,
 }) => {
+  const { t } = useI18n();
   const [modalOpen, setModalOpen] = useState(false);
   const [draft, setDraft] = useState<SyncJob | null>(null);
   const [excludesText, setExcludesText] = useState("");
@@ -323,10 +325,10 @@ export const SyncView: React.FC<Props> = ({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
           <h2 className="text-base font-semibold text-zinc-900 dark:text-zinc-100">
-            文件夹定时同步（Sync / Bisync / Cron）
+            {t.sync.title}
           </h2>
           <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
-            支持本地上传、云端拉取、双向合并与跨云异地备份，带历史回收与冲突副本保护
+            {t.sync.desc}
           </p>
         </div>
         <button
@@ -336,7 +338,7 @@ export const SyncView: React.FC<Props> = ({
           className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-3.5 py-1.5 text-xs font-medium text-white shadow-xs hover:opacity-90 cursor-pointer"
         >
           <Plus className="h-3.5 w-3.5 shrink-0" />
-          新建同步任务
+          {t.sync.addBtn}
         </button>
       </div>
 
@@ -348,10 +350,10 @@ export const SyncView: React.FC<Props> = ({
             <FolderSync className="h-6 w-6" />
           </div>
           <div className="mt-3 text-[15px] font-semibold text-zinc-900 dark:text-zinc-100">
-            还没有配置定时同步任务
+            {t.sync.emptyTitle}
           </div>
           <p className="mt-1.5 max-w-md text-[13px] text-zinc-500 dark:text-zinc-400">
-            支持单向备份上传、云端更全时拉回本地、多设备双向同步（bisync）以及跨网盘异地灾备。
+            {t.sync.emptyDesc}
           </p>
           <button
             type="button"
@@ -360,7 +362,7 @@ export const SyncView: React.FC<Props> = ({
             className="mt-5 inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-4 py-2 text-[13px] font-medium text-white hover:opacity-90 cursor-pointer"
           >
             <Plus className="h-4 w-4" />
-            新建第一个同步任务
+            {t.sync.addBtn}
           </button>
         </div>
       ) : (
@@ -433,14 +435,14 @@ export const SyncView: React.FC<Props> = ({
                         className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-500/20 cursor-pointer"
                       >
                         <Square className="h-3 w-3" />
-                        停止
+                        {t.sync.stop}
                       </button>
                     ) : (
                       <>
                         {dirKey === "bisync" && (
                           <button
                             type="button"
-                            title="重建双向基线 (--resync)，在更改目录或过滤规则后使用"
+                            title="Rebuild bisync baseline (--resync)"
                             onClick={() => void handleRun(job, false, true)}
                             className="rounded-lg border border-black/10 dark:border-white/10 p-2 text-zinc-600 dark:text-zinc-300 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
                           >
@@ -449,12 +451,11 @@ export const SyncView: React.FC<Props> = ({
                         )}
                         <button
                           type="button"
-                          title="试运行（Dry-Run，仅预览差异不改动文件）"
                           onClick={() => void handleRun(job, true)}
                           className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-black/10 dark:border-white/10 px-2.5 py-1.5 text-xs text-zinc-700 dark:text-zinc-200 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
                         >
                           <Eye className="h-3.5 w-3.5" />
-                          试运行
+                          {t.sync.dryRun}
                         </button>
                         <button
                           type="button"
@@ -462,7 +463,7 @@ export const SyncView: React.FC<Props> = ({
                           className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 cursor-pointer"
                         >
                           <Play className="h-3 w-3" />
-                          立即同步
+                          {t.sync.runNow}
                         </button>
                       </>
                     )}

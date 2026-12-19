@@ -13,6 +13,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import type { AppConfig, RuntimeInfo } from "../types";
+import { useI18n } from "../i18n";
 import { MoebyteBadge, MoeCloneIcon, MoeCloneWordmark } from "./BrandLogos";
 
 interface UpdateResult {
@@ -63,6 +64,7 @@ export const AboutPage: React.FC<Props> = ({
   autoCheckOnMount = false,
   onUpdate,
 }) => {
+  const { t } = useI18n();
   const [repoDraft, setRepoDraft] = useState(
     config.updateRepo || "Moebyte/MoeClone",
   );
@@ -87,7 +89,7 @@ export const AboutPage: React.FC<Props> = ({
     }
   }, [autoCheckOnMount]);
 
-  const currentVersion = runtime?.version || "0.3.1";
+  const currentVersion = runtime?.version || "0.4.0";
   const repoSlug = (config.updateRepo || "Moebyte/MoeClone").trim();
 
   const openUrl = (url: string) => {
@@ -112,7 +114,7 @@ export const AboutPage: React.FC<Props> = ({
     if (!targetRepo.includes("/")) {
       setUpdateState({
         status: "error",
-        message: "仓库格式应为 用户名/仓库名（例如 Moebyte/MoeClone）",
+        message: t.about.invalidRepo,
       });
       return;
     }
@@ -210,7 +212,7 @@ export const AboutPage: React.FC<Props> = ({
     setUpdateState((prev) => ({
       ...prev,
       status: "installing",
-      message: "正在下载更新包并校验 SHA-256，完成后将自动更新并重启…",
+      message: t.about.installingMsg,
     }));
     try {
       await invoke("install_release_update", {
@@ -225,7 +227,7 @@ export const AboutPage: React.FC<Props> = ({
       setUpdateState((prev) => ({
         ...prev,
         status: "installed",
-        message: "校验通过！正在优雅退出旧进程并自动应用新版…",
+        message: t.about.installedMsg,
       }));
     } catch (e) {
       setUpdateState((prev) => ({
@@ -251,11 +253,11 @@ export const AboutPage: React.FC<Props> = ({
                 v{currentVersion}
               </span>
               <span className="rounded-full bg-emerald-500/12 px-2.5 py-0.5 text-xs font-medium text-emerald-700 dark:text-emerald-300">
-                {runtime?.isPortable ? "便携模式" : "安装模式"}
+                {runtime?.isPortable ? t.about.portableMode : t.about.installedMode}
               </span>
             </div>
             <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
-              基于 Rust + Tauri v2 + rclone 的 Windows 10/11 轻量原生云盘挂载与定时同步工具
+              {t.about.subtitle}
             </p>
           </div>
         </div>
@@ -266,28 +268,28 @@ export const AboutPage: React.FC<Props> = ({
         <div className={cardCls}>
           <div className="flex items-center gap-1.5 text-[13px] font-semibold text-zinc-800 dark:text-zinc-200">
             <Sparkles className="h-3.5 w-3.5 text-blue-500" />
-            零常驻 WebView2
+            {t.about.f1Title}
           </div>
           <p className="mt-1.5 text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
-            关闭界面即彻底释放前端子进程，托盘纯 Rust 守护，闲时极低内存。
+            {t.about.f1Desc}
           </p>
         </div>
         <div className={cardCls}>
           <div className="flex items-center gap-1.5 text-[13px] font-semibold text-zinc-800 dark:text-zinc-200">
             <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" />
-            透明加密 & 定时同步
+            {t.about.f2Title}
           </div>
           <p className="mt-1.5 text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
-            支持 rclone Crypt 零知识加密盘，以及带历史回收保护的定时镜像同步。
+            {t.about.f2Desc}
           </p>
         </div>
         <div className={cardCls}>
           <div className="flex items-center gap-1.5 text-[13px] font-semibold text-zinc-800 dark:text-zinc-200">
             <Heart className="h-3.5 w-3.5 text-rose-500" />
-            开源免费零广告
+            {t.about.f3Title}
           </div>
           <p className="mt-1.5 text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
-            软件本体、rclone 内核、WinFsp 驱动均支持应用内检查与一键升级。
+            {t.about.f3Desc}
           </p>
         </div>
       </div>
@@ -296,10 +298,10 @@ export const AboutPage: React.FC<Props> = ({
         <div className="flex items-center justify-between gap-2">
           <div>
             <div className="text-[15px] font-semibold text-zinc-900 dark:text-zinc-100">
-              检查并一键自动更新 MoeClone
+              {t.about.updateTitle}
             </div>
             <div className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
-              自动匹配当前{runtime?.isPortable ? "便携 ZIP" : "NSIS 安装包"}并校验 SHA256SUMS.txt，支持一键无缝升级重启
+              {t.about.updateDesc(Boolean(runtime?.isPortable))}
             </div>
           </div>
           <button
@@ -314,7 +316,7 @@ export const AboutPage: React.FC<Props> = ({
             <RefreshCw
               className={`h-3.5 w-3.5 ${updateState.status === "checking" ? "animate-spin" : ""}`}
             />
-            {updateState.status === "checking" ? "检查中…" : "检查更新"}
+            {updateState.status === "checking" ? t.about.checkingBtn : t.about.checkBtn}
           </button>
         </div>
 
@@ -343,7 +345,7 @@ export const AboutPage: React.FC<Props> = ({
             value={mirrorDraft}
             onChange={(e) => setMirrorDraft(e.target.value)}
             onBlur={handleSaveRepoSettings}
-            placeholder="可选加速镜像前缀（如 https://gh-proxy.com）"
+            placeholder={t.about.mirrorPlaceholder}
             className="rounded-lg border border-black/12 dark:border-white/12 bg-white dark:bg-zinc-950 px-3 py-1.5 text-xs text-zinc-900 dark:text-zinc-100 outline-none focus:border-blue-500"
           />
         </div>
@@ -351,7 +353,7 @@ export const AboutPage: React.FC<Props> = ({
         {updateState.status === "up_to_date" && (
           <div className="mt-3 flex items-center gap-2 rounded-lg bg-emerald-500/10 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-300">
             <CheckCircle2 className="h-4 w-4 shrink-0" />
-            当前已是最新版本（{updateState.latestVersion}）
+            {t.about.upToDate(updateState.latestVersion || "")}
           </div>
         )}
         {updateState.status === "available" && (
@@ -360,11 +362,11 @@ export const AboutPage: React.FC<Props> = ({
               <CloudDownload className="h-4 w-4 shrink-0 text-blue-600 dark:text-blue-400" />
               <div>
                 <div className="font-semibold">
-                  发现新版本 {updateState.latestVersion}
+                  {t.about.available(updateState.latestVersion || "")}
                 </div>
                 {updateState.assetName && (
                   <div className="mt-0.5 font-mono text-[11px] opacity-80">
-                    匹配更新包：{updateState.assetName}（SHA-256 校验）
+                    {t.about.matchedPkg(updateState.assetName)}
                   </div>
                 )}
               </div>
@@ -377,7 +379,7 @@ export const AboutPage: React.FC<Props> = ({
                   className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 cursor-pointer"
                 >
                   <Download className="h-3.5 w-3.5" />
-                  一键下载并安装
+                  {t.about.installNow}
                 </button>
               )}
               {updateState.releaseUrl && (
@@ -386,7 +388,7 @@ export const AboutPage: React.FC<Props> = ({
                   onClick={() => openUrl(updateState.releaseUrl!)}
                   className="rounded-lg border border-blue-500/30 px-2.5 py-1.5 text-xs font-medium text-blue-700 dark:text-blue-300 hover:bg-blue-500/10 cursor-pointer"
                 >
-                  Release 页
+                  {t.about.releasePage}
                 </button>
               )}
             </div>
@@ -410,7 +412,7 @@ export const AboutPage: React.FC<Props> = ({
         <div className={cardCls}>
           <div className="flex items-center justify-between">
             <div className="text-[13px] font-semibold text-zinc-800 dark:text-zinc-200">
-              数据与配置目录
+              {t.about.dataDirTitle}
             </div>
             <button
               type="button"
@@ -422,7 +424,7 @@ export const AboutPage: React.FC<Props> = ({
               className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-blue-600 dark:text-blue-400 hover:bg-blue-500/10 cursor-pointer"
             >
               <FolderOpen className="h-3.5 w-3.5" />
-              打开目录
+              {t.about.openDir}
             </button>
           </div>
           <div className="mt-1.5 break-all font-mono text-xs text-zinc-500 dark:text-zinc-400">

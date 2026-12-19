@@ -1,12 +1,13 @@
 import React, { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { AlertTriangle, Trash2 } from "lucide-react";
+import { AlertTriangle, Sparkles, Trash2 } from "lucide-react";
 import {
   formatBytes,
   type AppConfig,
   type EngineOverview,
   type StorageBreakdown,
 } from "../types";
+import { useI18n } from "../i18n";
 
 interface Props {
   config: AppConfig;
@@ -14,6 +15,7 @@ interface Props {
   accentColor: string;
   onUpdate: (patch: Partial<AppConfig>) => Promise<void>;
   onNotify: (msg: string, isError?: boolean) => void;
+  onOpenWizard?: () => void;
 }
 
 const FluentToggle: React.FC<{
@@ -45,7 +47,9 @@ export const SettingsView: React.FC<Props> = ({
   accentColor,
   onUpdate,
   onNotify,
+  onOpenWizard,
 }) => {
+  const { t } = useI18n();
   const [memLimit, setMemLimit] = useState(config.goMemLimitMb);
   const [bufSize, setBufSize] = useState(config.globalBufferSize);
   const [proxyUrl, setProxyUrl] = useState(config.customProxyUrl);
@@ -70,7 +74,7 @@ export const SettingsView: React.FC<Props> = ({
     setCleaning(true);
     try {
       await invoke("cleanup_and_quit", { deleteConfigs });
-      onNotify("已完成残留清理并正在安全退出 MoeClone…");
+      onNotify(t.settings.cleanupDone);
     } catch (e) {
       onNotify(String(e), true);
       setCleaning(false);
@@ -95,32 +99,65 @@ export const SettingsView: React.FC<Props> = ({
       customRcloneConfPath: customConf,
       cacheDir,
     });
-    onNotify("高级设置已保存（内核路径或内存上限将在下次重启内核时生效）");
+    onNotify(t.settings.savedAdvanced);
   };
 
   return (
     <div className="space-y-4 text-[13px]">
-      {/* Appearance & Startup */}
+      {/* Appearance, Language & Startup */}
       <div className={cardCls}>
         <div className="text-[15px] font-semibold text-zinc-900 dark:text-zinc-100">
-          外观与启动
+          {t.settings.appearanceTitle}
         </div>
 
         <div className="flex items-center justify-between gap-4">
           <div>
             <div className="font-medium text-zinc-800 dark:text-zinc-100">
-              主题模式
+              {t.settings.languageTitle}
             </div>
             <div className="text-[11px] text-zinc-500 dark:text-zinc-400">
-              自动适配 Windows 11 Mica 云母材质与沉浸式深浅色
+              {t.settings.languageDesc}
             </div>
           </div>
           <div className="inline-flex rounded-lg bg-black/5 dark:bg-white/5 p-0.5">
             {(
               [
-                ["system", "跟随系统"],
-                ["light", "浅色"],
-                ["dark", "深色"],
+                ["system", t.settings.langSystem],
+                ["zh_cn", t.settings.langZh],
+                ["en_us", t.settings.langEn],
+              ] as const
+            ).map(([val, label]) => (
+              <button
+                key={val}
+                type="button"
+                onClick={() => void onUpdate({ language: val })}
+                className={`rounded-md px-2.5 py-1 cursor-pointer ${
+                  config.language === val
+                    ? "bg-white dark:bg-zinc-800 font-medium text-zinc-900 dark:text-zinc-100 shadow-xs"
+                    : "text-zinc-500"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="flex items-center justify-between gap-4">
+          <div>
+            <div className="font-medium text-zinc-800 dark:text-zinc-100">
+              {t.settings.themeTitle}
+            </div>
+            <div className="text-[11px] text-zinc-500 dark:text-zinc-400">
+              {t.settings.themeDesc}
+            </div>
+          </div>
+          <div className="inline-flex rounded-lg bg-black/5 dark:bg-white/5 p-0.5">
+            {(
+              [
+                ["system", t.settings.themeSystem],
+                ["light", t.settings.themeLight],
+                ["dark", t.settings.themeDark],
               ] as const
             ).map(([val, label]) => (
               <button
@@ -142,10 +179,10 @@ export const SettingsView: React.FC<Props> = ({
         <div className="flex items-center justify-between gap-4">
           <div>
             <div className="font-medium text-zinc-800 dark:text-zinc-100">
-              开机自启（静默驻留托盘）
+              {t.settings.autoStartTitle}
             </div>
             <div className="text-[11px] text-zinc-500 dark:text-zinc-400">
-              登录 Windows 后以 --minimized 启动，零 WebView2 内存占用
+              {t.settings.autoStartDesc}
             </div>
           </div>
           <FluentToggle
@@ -158,10 +195,10 @@ export const SettingsView: React.FC<Props> = ({
         <div className="flex items-center justify-between gap-4">
           <div>
             <div className="font-medium text-zinc-800 dark:text-zinc-100">
-              启动时自动拉起 rclone 内核并执行自动挂载
+              {t.settings.autoEngineTitle}
             </div>
             <div className="text-[11px] text-zinc-500 dark:text-zinc-400">
-              自动挂载所有勾选了「开机自动挂载」的云盘
+              {t.settings.autoEngineDesc}
             </div>
           </div>
           <FluentToggle
@@ -172,16 +209,77 @@ export const SettingsView: React.FC<Props> = ({
         </div>
       </div>
 
+      {/* Explorer Integration & Safety */}
+      <div className={cardCls}>
+        <div className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+          {t.settings.shellTitle}
+        </div>
+
+        <div className="flex items-center justify-between gap-4">
+          <div>
+            <div className="font-medium text-zinc-800 dark:text-zinc-100">
+              {t.settings.explorerMenuTitle}
+            </div>
+            <div className="text-[11px] text-zinc-500 dark:text-zinc-400">
+              {t.settings.explorerMenuDesc}
+            </div>
+          </div>
+          <FluentToggle
+            checked={config.explorerMenu}
+            accentColor={accentColor}
+            onChange={(v) => {
+              void onUpdate({ explorerMenu: v }).then(() =>
+                onNotify(
+                  v ? t.settings.explorerEnabled : t.settings.explorerDisabled,
+                ),
+              );
+            }}
+          />
+        </div>
+
+        <div className="flex items-center justify-between gap-4">
+          <div>
+            <div className="font-medium text-zinc-800 dark:text-zinc-100">
+              {t.settings.dirtyWarnTitle}
+            </div>
+            <div className="text-[11px] text-zinc-500 dark:text-zinc-400">
+              {t.settings.dirtyWarnDesc}
+            </div>
+          </div>
+          <FluentToggle
+            checked={config.dirtyUploadWarning}
+            accentColor={accentColor}
+            onChange={(v) => void onUpdate({ dirtyUploadWarning: v })}
+          />
+        </div>
+
+        {onOpenWizard && (
+          <div className="flex items-center justify-between gap-4 pt-1 border-t border-black/[0.06] dark:border-white/[0.06]">
+            <div className="font-medium text-zinc-700 dark:text-zinc-200">
+              {t.settings.replayWizard}
+            </div>
+            <button
+              type="button"
+              onClick={onOpenWizard}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-black/12 dark:border-white/12 px-3 py-1.5 text-xs text-zinc-700 dark:text-zinc-200 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+            >
+              <Sparkles className="h-3.5 w-3.5 text-blue-500" />
+              {t.settings.replayWizardBtn}
+            </button>
+          </div>
+        )}
+      </div>
+
       {/* Performance & Proxy */}
       <div className={cardCls}>
         <div className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-          内核内存控制与网络代理
+          {t.settings.perfTitle}
         </div>
 
         <div className="grid grid-cols-2 gap-3">
           <div>
             <label className="mb-1 block font-medium text-zinc-700 dark:text-zinc-200">
-              Go 内存软上限 GOMEMLIMIT ({memLimit} MiB)
+              {t.settings.memLimitLabel(memLimit)}
             </label>
             <input
               type="range"
@@ -193,12 +291,12 @@ export const SettingsView: React.FC<Props> = ({
               className="w-full accent-blue-600"
             />
             <div className="text-[10px] text-zinc-400">
-              推荐 128 MiB，可有效防止大文件传输后 rclone 内存不释放
+              {t.settings.memLimitHint}
             </div>
           </div>
           <div>
             <label className="mb-1 block font-medium text-zinc-700 dark:text-zinc-200">
-              全局读缓冲 (--buffer-size)
+              {t.settings.bufSizeLabel}
             </label>
             <input
               type="text"
@@ -213,14 +311,14 @@ export const SettingsView: React.FC<Props> = ({
         <div className="space-y-2">
           <div className="flex items-center justify-between">
             <span className="font-medium text-zinc-700 dark:text-zinc-200">
-              网络代理模式（内核更新、OAuth 与云盘访问共用）
+              {t.settings.proxyLabel}
             </span>
             <div className="inline-flex rounded-lg bg-black/5 dark:bg-white/5 p-0.5">
               {(
                 [
-                  ["system", "跟随系统代理"],
-                  ["direct", "直连"],
-                  ["custom", "自定义"],
+                  ["system", t.settings.proxySystem],
+                  ["direct", t.settings.proxyDirect],
+                  ["custom", t.settings.proxyCustom],
                 ] as const
               ).map(([val, label]) => (
                 <button
@@ -253,89 +351,89 @@ export const SettingsView: React.FC<Props> = ({
       {/* Custom Paths */}
       <div className={cardCls}>
         <div className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-          高级路径（留空即使用默认托管目录）
+          {t.settings.pathsTitle}
         </div>
 
         <div className="space-y-2.5">
           <div>
             <label className="mb-1 block font-medium text-zinc-700 dark:text-zinc-200">
-              自定义 rclone.exe 路径（极客模式，如 scoop / winget 安装路径）
+              {t.settings.customRcloneLabel}
             </label>
             <div className="flex gap-2">
               <input
                 type="text"
                 value={customRclone}
                 onChange={(e) => setCustomRclone(e.target.value)}
-                placeholder="留空则由 MoeClone 自动托管与热更新"
+                placeholder={t.settings.customRclonePlaceholder}
                 className="flex-1 rounded-lg border border-black/12 dark:border-white/12 bg-white dark:bg-zinc-950 px-3 py-1.5 font-mono outline-none focus:border-blue-500"
               />
               <button
                 type="button"
                 onClick={async () => {
                   const p = await invoke<string | null>("pick_file", {
-                    title: "选择自定义 rclone.exe",
-                    filterName: "可执行文件 (*.exe)",
+                    title: "Select rclone.exe",
+                    filterName: "Executable (*.exe)",
                     filterSpec: "*.exe",
                   });
                   if (p) setCustomRclone(p);
                 }}
                 className="shrink-0 rounded-lg border border-black/12 dark:border-white/12 px-3 py-1.5 text-xs text-zinc-700 dark:text-zinc-200 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
               >
-                浏览…
+                {t.common.browse}
               </button>
             </div>
           </div>
           <div>
             <label className="mb-1 block font-medium text-zinc-700 dark:text-zinc-200">
-              自定义 rclone.conf 路径
+              {t.settings.customConfLabel}
             </label>
             <div className="flex gap-2">
               <input
                 type="text"
                 value={customConf}
                 onChange={(e) => setCustomConf(e.target.value)}
-                placeholder="留空则使用 %LOCALAPPDATA%\MoeClone\rclone.conf"
+                placeholder={t.settings.customConfPlaceholder}
                 className="flex-1 rounded-lg border border-black/12 dark:border-white/12 bg-white dark:bg-zinc-950 px-3 py-1.5 font-mono outline-none focus:border-blue-500"
               />
               <button
                 type="button"
                 onClick={async () => {
                   const p = await invoke<string | null>("pick_file", {
-                    title: "选择自定义 rclone.conf",
-                    filterName: "rclone 配置文件 (*.conf)",
+                    title: "Select rclone.conf",
+                    filterName: "rclone config (*.conf)",
                     filterSpec: "*.conf",
                   });
                   if (p) setCustomConf(p);
                 }}
                 className="shrink-0 rounded-lg border border-black/12 dark:border-white/12 px-3 py-1.5 text-xs text-zinc-700 dark:text-zinc-200 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
               >
-                浏览…
+                {t.common.browse}
               </button>
             </div>
           </div>
           <div>
             <label className="mb-1 block font-medium text-zinc-700 dark:text-zinc-200">
-              自定义 VFS 缓存目录（建议放到空闲空间大的 SSD）
+              {t.settings.customCacheLabel}
             </label>
             <div className="flex gap-2">
               <input
                 type="text"
                 value={cacheDir}
                 onChange={(e) => setCacheDir(e.target.value)}
-                placeholder="留空则使用默认缓存目录"
+                placeholder={t.settings.customCachePlaceholder}
                 className="flex-1 rounded-lg border border-black/12 dark:border-white/12 bg-white dark:bg-zinc-950 px-3 py-1.5 font-mono outline-none focus:border-blue-500"
               />
               <button
                 type="button"
                 onClick={async () => {
                   const p = await invoke<string | null>("pick_folder", {
-                    title: "选择 VFS 缓存存放目录",
+                    title: "Select VFS cache folder",
                   });
                   if (p) setCacheDir(p);
                 }}
                 className="shrink-0 rounded-lg border border-black/12 dark:border-white/12 px-3 py-1.5 text-xs text-zinc-700 dark:text-zinc-200 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
               >
-                浏览…
+                {t.common.browse}
               </button>
             </div>
           </div>
@@ -348,7 +446,7 @@ export const SettingsView: React.FC<Props> = ({
             style={{ backgroundColor: accentColor }}
             className="rounded-lg px-4 py-1.5 text-xs font-medium text-white hover:opacity-90 cursor-pointer"
           >
-            保存高级设置
+            {t.settings.saveAdvanced}
           </button>
         </div>
       </div>
@@ -357,28 +455,28 @@ export const SettingsView: React.FC<Props> = ({
       <div className="rounded-xl border border-rose-500/25 bg-white dark:bg-zinc-900 p-4 space-y-3 shadow-2xs">
         <div className="flex items-center gap-2 text-sm font-semibold text-zinc-900 dark:text-zinc-100">
           <Trash2 className="h-4 w-4 text-rose-500" />
-          卸载与零残留清理
+          {t.settings.cleanupTitle}
         </div>
         <p className="text-xs leading-relaxed text-zinc-600 dark:text-zinc-400">
-          安装版通过 Windows「应用和功能」卸载时会自动停止内核并清理缓存。如果你使用的是绿色单文件版，可先在此一键清理全部本地内核、VFS 缓存与自启项，退出后直接删除 `moeclone.exe` 即可做到零残留。
+          {t.settings.cleanupDesc}
         </p>
 
         {storage && (
           <div className="grid grid-cols-3 gap-2 rounded-lg bg-black/[0.03] dark:bg-white/[0.04] p-2.5 text-[11px]">
             <div>
-              <span className="text-zinc-500 dark:text-zinc-400">托管内核：</span>
+              <span className="text-zinc-500 dark:text-zinc-400">{t.settings.statBin}</span>
               <span className="font-mono font-semibold text-zinc-800 dark:text-zinc-100">
                 {formatBytes(storage.binBytes)}
               </span>
             </div>
             <div>
-              <span className="text-zinc-500 dark:text-zinc-400">VFS 缓存：</span>
+              <span className="text-zinc-500 dark:text-zinc-400">{t.settings.statCache}</span>
               <span className="font-mono font-semibold text-zinc-800 dark:text-zinc-100">
                 {formatBytes(storage.cacheBytes)}
               </span>
             </div>
             <div>
-              <span className="text-zinc-500 dark:text-zinc-400">配置文件：</span>
+              <span className="text-zinc-500 dark:text-zinc-400">{t.settings.statConfig}</span>
               <span className="font-mono font-semibold text-zinc-800 dark:text-zinc-100">
                 {formatBytes(storage.configBytes)}
               </span>
@@ -393,9 +491,7 @@ export const SettingsView: React.FC<Props> = ({
             onChange={(e) => setDeleteConfigs(e.target.checked)}
             className="rounded accent-rose-600"
           />
-          <span>
-            同时删除挂载配置与加密网盘凭据（config.toml 与 rclone.conf）
-          </span>
+          <span>{t.settings.deleteConfigsLabel}</span>
         </label>
 
         <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
@@ -404,13 +500,13 @@ export const SettingsView: React.FC<Props> = ({
               type="button"
               onClick={() => void handleUninstallWinFsp()}
               className="inline-flex items-center gap-1.5 rounded-lg border border-black/15 dark:border-white/15 px-3 py-1.5 text-xs text-zinc-700 dark:text-zinc-200 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
-              title="WinFsp 为系统共享驱动，请确认无其他软件（如 SSHFS/Cryptomator）依赖后再卸载"
+              title={t.settings.uninstallWinFspTip}
             >
-              单独卸载 WinFsp 驱动（共享组件）
+              {t.settings.uninstallWinFsp}
             </button>
           ) : (
             <span className="text-[11px] text-zinc-500 dark:text-zinc-400">
-              注：WinFsp 为系统共享驱动，默认不会随软件静默卸载
+              {t.settings.winfspSharedNote}
             </span>
           )}
 
@@ -421,7 +517,7 @@ export const SettingsView: React.FC<Props> = ({
               className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/35 bg-rose-500/10 px-3.5 py-1.5 text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-500/20 cursor-pointer"
             >
               <AlertTriangle className="h-3.5 w-3.5" />
-              清理本地数据并退出
+              {t.settings.cleanupBtn}
             </button>
           ) : (
             <div className="flex items-center gap-2">
@@ -430,7 +526,7 @@ export const SettingsView: React.FC<Props> = ({
                 onClick={() => setConfirmCleanup(false)}
                 className="rounded-lg border border-black/10 dark:border-white/10 px-2.5 py-1.5 text-xs cursor-pointer"
               >
-                取消
+                {t.common.cancel}
               </button>
               <button
                 type="button"
@@ -438,7 +534,7 @@ export const SettingsView: React.FC<Props> = ({
                 onClick={() => void handleCleanupAndQuit()}
                 className="rounded-lg bg-rose-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-rose-700 disabled:opacity-50 cursor-pointer"
               >
-                {cleaning ? "正在清理…" : "确认清理并退出"}
+                {cleaning ? t.settings.cleanupRunning : t.settings.cleanupConfirm}
               </button>
             </div>
           )}

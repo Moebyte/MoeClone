@@ -338,20 +338,29 @@ impl RcloneManager {
     }
 
     pub fn has_dirty_uploads(&self) -> (u64, u64) {
+        let (in_prog, queued, _, _) = self.dirty_upload_snapshot();
+        (in_prog, queued)
+    }
+
+    /// Returns `(uploads_in_progress, uploads_queued, errored_uploads, transfer_speed_bps)`.
+    pub fn dirty_upload_snapshot(&self) -> (u64, u64, u64, f64) {
         if let Ok(rc) = self.rc_client() {
+            let speed = rc.core_stats().map(|s| s.speed).unwrap_or(0.0);
             if let Ok(mounts) = rc.list_mounts() {
                 let mut in_prog = 0u64;
                 let mut queued = 0u64;
+                let mut errored = 0u64;
                 for m in mounts {
                     if let Ok(vfs) = rc.vfs_stats(Some(&m.fs)) {
                         in_prog += vfs.uploads_in_progress;
                         queued += vfs.uploads_queued;
+                        errored += vfs.errored_uploads;
                     }
                 }
-                return (in_prog, queued);
+                return (in_prog, queued, errored, speed);
             }
         }
-        (0, 0)
+        (0, 0, 0, 0.0)
     }
 
     pub fn stop(&self) -> Result<(), String> {

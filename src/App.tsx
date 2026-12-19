@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
+  AlertTriangle,
   Cloud,
   Cpu,
   FolderSync,
@@ -19,6 +20,7 @@ import {
   type SyncJobRuntimeState,
   type SystemTheme,
 } from "./types";
+import { I18nProvider, useI18n } from "./i18n";
 import { MoeCloneIcon, MoeCloneWordmark } from "./components/BrandLogos";
 import { MountsView } from "./components/MountsView";
 import { SyncView } from "./components/SyncView";
@@ -26,6 +28,7 @@ import { RemotesView } from "./components/RemotesView";
 import { EngineView } from "./components/EngineView";
 import { SettingsView } from "./components/SettingsView";
 import { AboutPage } from "./components/AboutPage";
+import { OnboardingWizard } from "./components/OnboardingWizard";
 
 type NavTab = "mounts" | "sync" | "remotes" | "engine" | "settings" | "about";
 
@@ -36,13 +39,31 @@ interface Toast {
 }
 
 export default function App() {
+  const [config, setConfig] = useState<AppConfig | null>(null);
+  return (
+    <I18nProvider pref={config?.language}>
+      <AppInner config={config} setConfig={setConfig} />
+    </I18nProvider>
+  );
+}
+
+function AppInner({
+  config,
+  setConfig,
+}: {
+  config: AppConfig | null;
+  setConfig: React.Dispatch<React.SetStateAction<AppConfig | null>>;
+}) {
+  const { t } = useI18n();
   const [tab, setTab] = useState<NavTab>("mounts");
   const [autoCheckUpdate, setAutoCheckUpdate] = useState(false);
+  const [openTransfersSignal, setOpenTransfersSignal] = useState(false);
+  const [wizardOpen, setWizardOpen] = useState(false);
+  const [wizardChecked, setWizardChecked] = useState(false);
   const [sysTheme, setSysTheme] = useState<SystemTheme>({
     isDark: false,
     accentColor: "#2563eb",
   });
-  const [config, setConfig] = useState<AppConfig | null>(null);
   const [runtime, setRuntime] = useState<RuntimeInfo | null>(null);
   const [overview, setOverview] = useState<EngineOverview | null>(null);
   const [mountStates, setMountStates] = useState<MountRuntimeState[]>([]);
@@ -108,6 +129,10 @@ export default function App() {
           setTab(ctx.initialTab);
         }
         setAutoCheckUpdate(ctx.autoCheckUpdate);
+        if (ctx.openTransfers) {
+          setTab("mounts");
+          setOpenTransfersSignal(true);
+        }
       } catch (e) {
         notify(`初始化失败: ${String(e)}`, true);
       }
@@ -115,6 +140,19 @@ export default function App() {
     };
     void boot();
   }, [notify, refreshLive]);
+
+  // 首次启动且无任何挂载配置时自动打开引导向导
+  useEffect(() => {
+    if (!config || !overview || wizardChecked) return;
+    setWizardChecked(true);
+    if (
+      !config.onboardingCompleted &&
+      config.mounts.length === 0 &&
+      remotes.length === 0
+    ) {
+      setWizardOpen(true);
+    }
+  }, [config, overview, remotes.length, wizardChecked]);
 
   // 实时轮询状态（每 2.5 秒刷新速率/挂载状态）
   useEffect(() => {
@@ -154,36 +192,43 @@ export default function App() {
   }[] = [
     {
       id: "mounts",
-      label: "挂载盘",
+      label: t.nav.mounts,
       icon: HardDrive,
       badge: mountStates.filter((s) => s.status === "mounted").length || undefined,
     },
     {
       id: "sync",
-      label: "定时同步",
+      label: t.nav.sync,
       icon: FolderSync,
       badge:
         syncStates.filter((s) => s.status === "running").length > 0
-          ? "同步中"
+          ? t.nav.syncingBadge
           : config?.syncJobs.length || undefined,
     },
     {
       id: "remotes",
-      label: "存储源",
+      label: t.nav.remotes,
       icon: Cloud,
       badge: remotes.length || undefined,
     },
     {
       id: "engine",
-      label: "内核与环境",
+      label: t.nav.engine,
       icon: Cpu,
       warn: Boolean(
         overview && (!overview.rcloneExists || !overview.winfsp.installed),
       ),
     },
-    { id: "settings", label: "设置", icon: Sliders },
-    { id: "about", label: "关于", icon: Info },
+    { id: "settings", label: t.nav.settings, icon: Sliders },
+    { id: "about", label: t.nav.about, icon: Info },
   ];
+
+  const dirtyUploading = overview?.vfs.uploadsInProgress ?? 0;
+  const dirtyQueued = overview?.vfs.uploadsQueued ?? 0;
+  const dirtyErrored = overview?.vfs.erroredUploads ?? 0;
+  const showDirtyBanner =
+    Boolean(config?.dirtyUploadWarning) &&
+    (dirtyUploading > 0 || dirtyQueued > 0 || dirtyErrored > 0);
 
   const accent = sysTheme.accentColor || "#2563eb";
 
@@ -196,7 +241,7 @@ export default function App() {
           <div>
             <MoeCloneWordmark className="text-base leading-tight block" />
             <div className="text-[11px] text-zinc-500 dark:text-zinc-400">
-              原生云盘挂载
+              {t.brandSubtitle}
             </div>
           </div>
         </div>
@@ -256,14 +301,18 @@ export default function App() {
             />
             <span className="truncate text-xs font-semibold text-zinc-800 dark:text-zinc-100">
               {overview?.running
-                ? `rclone ${overview.version?.version || "运行中"}`
+                ? `rclone ${overview.version?.version || t.statusPill.runningFallback}`
                 : overview?.rcloneExists
-                  ? "内核已停止"
-                  : "需安装内核"}
+                  ? t.statusPill.stopped
+                  : t.statusPill.missingEngine}
             </span>
           </div>
           <div className="mt-1 flex items-center justify-between text-[11px] text-zinc-500 dark:text-zinc-400">
-            <span>{overview?.winfsp.installed ? "WinFsp 就绪" : "缺 WinFsp"}</span>
+            <span>
+              {overview?.winfsp.installed
+                ? t.statusPill.winfspReady
+                : t.statusPill.winfspMissing}
+            </span>
             <span className="font-mono">
               {formatSpeed(overview?.stats.speed ?? 0)}
             </span>
@@ -275,10 +324,41 @@ export default function App() {
       <main className="relative flex-1 overflow-y-auto px-7 py-6">
         {!config ? (
           <div className="flex h-full items-center justify-center text-sm text-zinc-400">
-            正在连接 MoeClone 守护进程…
+            {t.connecting}
           </div>
         ) : (
           <div className="mx-auto max-w-4xl">
+            {showDirtyBanner && (
+              <div
+                className={`mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-2.5 text-xs ${
+                  dirtyErrored > 0
+                    ? "border-rose-500/30 bg-rose-500/10 text-rose-800 dark:text-rose-200"
+                    : "border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-200"
+                }`}
+              >
+                <div className="flex items-start gap-2.5">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                  <div>
+                    <div className="font-semibold">
+                      {dirtyErrored > 0
+                        ? t.dirtyBanner.titleError(dirtyErrored)
+                        : t.dirtyBanner.titleUploading(dirtyUploading, dirtyQueued)}
+                    </div>
+                    <div className="mt-0.5 opacity-85">{t.dirtyBanner.desc}</div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTab("mounts");
+                    setOpenTransfersSignal(true);
+                  }}
+                  className="shrink-0 rounded-lg border border-current/25 px-3 py-1 font-medium hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+                >
+                  {t.dirtyBanner.viewQueue}
+                </button>
+              </div>
+            )}
             {tab === "mounts" && (
               <MountsView
                 config={config}
@@ -293,6 +373,8 @@ export default function App() {
                 onNotify={notify}
                 prefillRemote={prefillRemote}
                 onClearPrefill={() => setPrefillRemote(null)}
+                autoOpenTransfers={openTransfersSignal}
+                onAutoOpenTransfersHandled={() => setOpenTransfersSignal(false)}
               />
             )}
             {tab === "sync" && (
@@ -336,6 +418,7 @@ export default function App() {
                 accentColor={accent}
                 onUpdate={handleUpdateConfig}
                 onNotify={notify}
+                onOpenWizard={() => setWizardOpen(true)}
               />
             )}
             {tab === "about" && (
@@ -347,6 +430,21 @@ export default function App() {
               />
             )}
           </div>
+        )}
+
+        {/* First-Run Onboarding Wizard */}
+        {wizardOpen && config && (
+          <OnboardingWizard
+            config={config}
+            overview={overview}
+            remotesCount={remotes.length}
+            accentColor={accent}
+            onUpdateConfig={handleUpdateConfig}
+            onJumpTab={setTab}
+            onRefresh={refreshLive}
+            onNotify={notify}
+            onClose={() => setWizardOpen(false)}
+          />
         )}
 
         {/* Floating Toast */}

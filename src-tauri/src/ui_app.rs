@@ -24,6 +24,7 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 pub struct LaunchContext {
     pub initial_tab: Option<String>,
     pub auto_check_update: bool,
+    pub open_transfers: bool,
 }
 
 struct UiState {
@@ -478,6 +479,7 @@ pub fn run_ui(
     ipc_token: String,
     initial_tab: Option<String>,
     auto_check_update: bool,
+    open_transfers: bool,
 ) {
     let ipc = if ipc_port > 0 && !ipc_token.is_empty() {
         Some(IpcClient::new(ipc_port, ipc_token))
@@ -490,6 +492,7 @@ pub fn run_ui(
         context: LaunchContext {
             initial_tab,
             auto_check_update,
+            open_transfers,
         },
     };
 

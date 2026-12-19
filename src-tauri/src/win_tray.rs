@@ -3,8 +3,8 @@ use std::collections::HashSet;
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::UI::Shell::{
-    Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
-    NOTIFYICONDATAW,
+    Shell_NotifyIconW, NIIF_INFO, NIIF_WARNING, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIM_ADD,
+    NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIconFromResourceEx, CreatePopupMenu, DestroyIcon, DestroyMenu, GetCursorPos,
@@ -14,6 +14,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::config::AppConfig;
+use crate::i18n;
 
 pub const WM_TRAY_CALLBACK: u32 = WM_APP + 10;
 const TRAY_UID: u32 = 0x4D43_4C4E; // "MCLN"
@@ -86,6 +87,29 @@ impl NativeTray {
         }
     }
 
+    pub fn show_balloon(&self, title: &str, body: &str, is_warning: bool) {
+        if !self.added {
+            return;
+        }
+        unsafe {
+            let mut nid = NOTIFYICONDATAW {
+                cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+                hWnd: self.hwnd,
+                uID: TRAY_UID,
+                uFlags: NIF_INFO,
+                dwInfoFlags: if is_warning { NIIF_WARNING } else { NIIF_INFO },
+                ..Default::default()
+            };
+            for (i, ch) in title.encode_utf16().take(63).enumerate() {
+                nid.szInfoTitle[i] = ch;
+            }
+            for (i, ch) in body.encode_utf16().take(255).enumerate() {
+                nid.szInfo[i] = ch;
+            }
+            let _ = Shell_NotifyIconW(NIM_MODIFY, &nid);
+        }
+    }
+
     pub fn re_add(&mut self) {
         self.add("MoeClone · 轻量原生云盘挂载");
     }
@@ -111,18 +135,29 @@ impl NativeTray {
         mounted_ids: &HashSet<String>,
         engine_running: bool,
     ) -> Option<u32> {
+        let zh = i18n::is_zh(&cfg.language);
         unsafe {
             let hmenu = CreatePopupMenu().ok()?;
 
-            append_str(hmenu, MF_STRING, CMD_OPEN_UI as usize, "打开 MoeClone 面板");
+            append_str(
+                hmenu,
+                MF_STRING,
+                CMD_OPEN_UI as usize,
+                if zh {
+                    "打开 MoeClone 面板"
+                } else {
+                    "Open MoeClone"
+                },
+            );
             append_str(
                 hmenu,
                 MF_STRING,
                 CMD_OPEN_ENGINE as usize,
-                if engine_running {
-                    "内核与环境（运行中）"
-                } else {
-                    "内核与环境（未运行）"
+                match (zh, engine_running) {
+                    (true, true) => "内核与环境（运行中）",
+                    (true, false) => "内核与环境（未运行）",
+                    (false, true) => "Engine & Env (Running)",
+                    (false, false) => "Engine & Env (Stopped)",
                 },
             );
             let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, PCWSTR::null());
@@ -132,7 +167,11 @@ impl NativeTray {
                     hmenu,
                     MF_STRING | MF_DISABLED | MF_GRAYED,
                     0,
-                    "暂无已配置的挂载盘",
+                    if zh {
+                        "暂无已配置的挂载盘"
+                    } else {
+                        "No mounts configured"
+                    },
                 );
             } else {
                 for (idx, m) in cfg.mounts.iter().take(20).enumerate() {
@@ -151,9 +190,18 @@ impl NativeTray {
                         hmenu,
                         MF_STRING,
                         CMD_REFRESH_VFS_ALL as usize,
-                        "刷新全部目录缓存",
+                        if zh {
+                            "刷新全部目录缓存"
+                        } else {
+                            "Refresh all VFS caches"
+                        },
                     );
-                    append_str(hmenu, MF_STRING, CMD_UNMOUNT_ALL as usize, "全部卸载");
+                    append_str(
+                        hmenu,
+                        MF_STRING,
+                        CMD_UNMOUNT_ALL as usize,
+                        if zh { "全部卸载" } else { "Unmount all" },
+                    );
                 }
             }
 
@@ -164,11 +212,31 @@ impl NativeTray {
             } else {
                 MF_STRING | MF_UNCHECKED
             };
-            append_str(hmenu, autostart_flag, CMD_TOGGLE_AUTOSTART as usize, "开机自启");
-            append_str(hmenu, MF_STRING, CMD_CHECK_UPDATE as usize, "检查更新");
-            append_str(hmenu, MF_STRING, CMD_OPEN_ABOUT as usize, "关于 MoeClone");
+            append_str(
+                hmenu,
+                autostart_flag,
+                CMD_TOGGLE_AUTOSTART as usize,
+                if zh { "开机自启" } else { "Start with Windows" },
+            );
+            append_str(
+                hmenu,
+                MF_STRING,
+                CMD_CHECK_UPDATE as usize,
+                if zh { "检查更新" } else { "Check for updates" },
+            );
+            append_str(
+                hmenu,
+                MF_STRING,
+                CMD_OPEN_ABOUT as usize,
+                if zh { "关于 MoeClone" } else { "About MoeClone" },
+            );
             let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, PCWSTR::null());
-            append_str(hmenu, MF_STRING, CMD_QUIT as usize, "退出 MoeClone");
+            append_str(
+                hmenu,
+                MF_STRING,
+                CMD_QUIT as usize,
+                if zh { "退出 MoeClone" } else { "Quit MoeClone" },
+            );
 
             let mut pt = POINT::default();
             let _ = GetCursorPos(&mut pt);

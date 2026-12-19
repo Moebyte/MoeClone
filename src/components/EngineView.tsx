@@ -27,6 +27,7 @@ import {
   type EngineTaskProgress,
   type WinFspReleaseInfo,
 } from "../types";
+import { useI18n } from "../i18n";
 
 interface Props {
   overview: EngineOverview | null;
@@ -39,6 +40,7 @@ export const EngineView: React.FC<Props> = ({
   onRefresh,
   onNotify,
 }) => {
+  const { t } = useI18n();
   const [busy, setBusy] = useState(false);
   const [winfspBusy, setWinfspBusy] = useState(false);
   const [winfspLatest, setWinfspLatest] = useState<WinFspReleaseInfo | null>(null);
@@ -270,7 +272,7 @@ export const EngineView: React.FC<Props> = ({
             <div>
               <div className="flex items-center gap-2">
                 <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-                  WinFsp 用户态文件系统驱动
+                  {t.engine.winfspTitle}
                 </span>
                 <span
                   className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
@@ -398,7 +400,7 @@ export const EngineView: React.FC<Props> = ({
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-                  rclone 无头内核
+                  {t.engine.rcloneTitle}
                 </span>
                 <span
                   className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
@@ -683,7 +685,7 @@ export const EngineView: React.FC<Props> = ({
           <div className="flex items-center gap-2.5">
             <Terminal className="h-4 w-4 text-zinc-500" />
             <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-              内核实时日志（内存环形缓冲，零磁盘写入）
+              {t.engine.logsTitle}
             </span>
           </div>
           {logsOpen ? (

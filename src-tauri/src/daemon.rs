@@ -20,6 +20,7 @@ use windows::Win32::Foundation::{
     CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, HINSTANCE, HWND, LPARAM, LRESULT,
     WPARAM,
 };
+use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{
     CreateMutexW, GetCurrentProcess, SetProcessWorkingSetSize,
@@ -30,17 +31,19 @@ use windows::Win32::UI::HiDpi::{
 use windows::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, CreateWindowExW, DefWindowProcW, DispatchMessageW, FindWindowW,
     GetMessageW, GetWindowLongPtrW, MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassW,
-    RegisterWindowMessageW, SetForegroundWindow, SetWindowLongPtrW, ShowWindowAsync,
-    TranslateMessage, ASFW_ANY, GWLP_USERDATA, IDYES, MB_ICONWARNING, MB_YESNO, MSG, SW_RESTORE,
-    WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_ENDSESSION, WM_LBUTTONDBLCLK, WM_LBUTTONUP,
-    WM_POWERBROADCAST, WM_RBUTTONUP, WNDCLASSW,
+    RegisterWindowMessageW, SendMessageTimeoutW, SetForegroundWindow, SetWindowLongPtrW,
+    ShowWindowAsync, TranslateMessage, ASFW_ANY, GWLP_USERDATA, IDYES, MB_ICONWARNING, MB_YESNO,
+    MSG, SMTO_ABORTIFHUNG, SW_RESTORE, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_COPYDATA,
+    WM_ENDSESSION, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_POWERBROADCAST, WM_RBUTTONUP, WNDCLASSW,
 };
 
 use crate::app_updater;
 use crate::config::AppConfig;
 use crate::engine_updater::EngineUpdater;
+use crate::i18n;
 use crate::ipc::{generate_session_token, spawn_ipc_server, IpcCommand, RuntimeInfo};
 use crate::rclone_mgr::RcloneManager;
+use crate::shell_menu;
 use crate::sync_mgr::SyncManager;
 use crate::theme;
 use crate::win_tray::{
@@ -53,9 +56,46 @@ use crate::winfsp;
 const DAEMON_CLASS_NAME: PCWSTR = w!("MoeCloneDaemonWindowClass");
 const WM_OPEN_UI_MSG: u32 = WM_APP + 20;
 const WM_GRACEFUL_QUIT_MSG: u32 = WM_APP + 21;
+const WM_NOTIFY_BALLOON_MSG: u32 = WM_APP + 22;
+const COPYDATA_SHELL_ACTION_TAG: usize = 0x4D43_5341; // "MCSA"
 const PBT_APMRESUMESUSPEND: usize = 0x0007;
 const PBT_APMRESUMEAUTOMATIC: usize = 0x0012;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// 供 Windows 资源管理器右键菜单调用：通过 WM_COPYDATA 将动作与路径安全转发给守护进程
+pub fn dispatch_shell_action(action: &str, path: &str) {
+    let payload = format!("{action}|{path}");
+    let utf8 = payload.as_bytes();
+    unsafe {
+        let existing = match FindWindowW(DAEMON_CLASS_NAME, PCWSTR::null()) {
+            Ok(h) if !h.0.is_null() => h,
+            _ => {
+                // 若守护进程未启动且动作需要打开界面，直接拉起 MoeClone
+                if action == "transfers" || action == "sync" {
+                    if let Ok(exe) = std::env::current_exe() {
+                        let _ = Command::new(exe).spawn();
+                    }
+                }
+                return;
+            }
+        };
+        let cds = COPYDATASTRUCT {
+            dwData: COPYDATA_SHELL_ACTION_TAG,
+            cbData: utf8.len() as u32,
+            lpData: utf8.as_ptr() as *mut _,
+        };
+        let mut _res = 0usize;
+        let _ = SendMessageTimeoutW(
+            existing,
+            WM_COPYDATA,
+            WPARAM(0),
+            LPARAM(&cds as *const COPYDATASTRUCT as isize),
+            SMTO_ABORTIFHUNG,
+            3000,
+            Some(&mut _res),
+        );
+    }
+}
 
 /// 供 NSIS 卸载钩子或脚本调用：优雅卸载云盘、停止 rclone、清理开机自启并关闭运行中的 MoeClone
 pub fn shutdown_running_instance() {
@@ -109,6 +149,10 @@ struct SharedCore {
     shutting_down: AtomicBool,
     cleanup_webview_on_exit: AtomicBool,
     last_resume_heal: Mutex<Option<Instant>>,
+    pending_balloon: Mutex<Option<(String, String, bool)>>,
+    dirty_since: Mutex<Option<Instant>>,
+    last_dirty_alert: Mutex<Option<Instant>>,
+    last_error_alert: Mutex<Option<Instant>>,
     ipc_port: u16,
     ipc_token: String,
     taskbar_created_msg: u32,
@@ -117,7 +161,26 @@ struct SharedCore {
 static GLOBAL_CORE: OnceLock<Arc<SharedCore>> = OnceLock::new();
 
 impl SharedCore {
+    fn queue_balloon(&self, title: impl Into<String>, body: impl Into<String>, is_warning: bool) {
+        *self.pending_balloon.lock() = Some((title.into(), body.into(), is_warning));
+        let hwnd_raw = self.daemon_hwnd.load(Ordering::Acquire);
+        if hwnd_raw != 0 {
+            unsafe {
+                let _ = PostMessageW(
+                    HWND(hwnd_raw as *mut _),
+                    WM_NOTIFY_BALLOON_MSG,
+                    WPARAM(0),
+                    LPARAM(0),
+                );
+            }
+        }
+    }
+
     fn open_ui(&self, tab: Option<&str>, auto_check_update: bool) {
+        self.open_ui_with_opts(tab, auto_check_update, false);
+    }
+
+    fn open_ui_with_opts(&self, tab: Option<&str>, auto_check_update: bool, open_transfers: bool) {
         let mut guard = self.ui_child.lock();
         if let Some(ref mut child) = *guard {
             if let Ok(None) = child.try_wait() {
@@ -156,8 +219,69 @@ impl SharedCore {
         if auto_check_update {
             cmd.arg("--auto-check-update");
         }
+        if open_transfers {
+            cmd.arg("--open-transfers");
+        }
         if let Ok(child) = cmd.spawn() {
             *guard = Some(child);
+        }
+    }
+
+    fn handle_shell_action(self: &Arc<Self>, action: String, path: String) {
+        let cfg = self.config.read().clone();
+        let zh = i18n::is_zh(&cfg.language);
+        match action.as_str() {
+            "refresh" => {
+                let matched = cfg
+                    .mounts
+                    .iter()
+                    .find(|m| shell_menu::path_matches_mount(&path, &m.mount_point))
+                    .cloned();
+                let fs_spec = matched.as_ref().map(|m| m.fs_spec());
+                let res = self.rclone.refresh_vfs(fs_spec.as_deref());
+                match res {
+                    Ok(()) => {
+                        let target_label = matched
+                            .map(|m| format!("{} ({})", m.name, m.mount_point))
+                            .unwrap_or_else(|| {
+                                if zh {
+                                    "全部挂载盘".to_string()
+                                } else {
+                                    "all mounts".to_string()
+                                }
+                            });
+                        self.queue_balloon(
+                            "MoeClone",
+                            if zh {
+                                format!("已刷新 {target_label} 的目录缓存")
+                            } else {
+                                format!("Refreshed VFS cache for {target_label}")
+                            },
+                            false,
+                        );
+                    }
+                    Err(e) => {
+                        self.queue_balloon(
+                            "MoeClone",
+                            if zh {
+                                format!("刷新目录缓存失败: {e}")
+                            } else {
+                                format!("Failed to refresh VFS cache: {e}")
+                            },
+                            true,
+                        );
+                    }
+                }
+            }
+            "transfers" => {
+                self.open_ui_with_opts(Some("mounts"), false, true);
+            }
+            "sync" => {
+                self.open_ui_with_opts(Some("sync"), false, false);
+            }
+            _ => {
+                self.open_ui(None, false);
+            }
         }
     }
 
@@ -232,11 +356,13 @@ impl SharedCore {
             IpcCommand::GetConfig => {
                 let mut cfg = self.config.read().clone();
                 cfg.auto_start = theme::get_auto_start();
+                cfg.explorer_menu = shell_menu::is_registered();
                 serde_json::to_value(cfg).map_err(|e| e.to_string())
             }
             IpcCommand::SaveConfig(mut next) => {
                 next.sanitize();
                 let _ = theme::set_auto_start(next.auto_start);
+                let _ = shell_menu::set_enabled(next.explorer_menu, &next.language);
                 next.save()?;
                 *self.config.write() = next.clone();
                 serde_json::to_value(next).map_err(|e| e.to_string())
@@ -575,6 +701,7 @@ impl SharedCore {
                 let cfg = self.config.read().clone();
                 let _ = self.rclone.stop();
                 let _ = theme::set_auto_start(false);
+                shell_menu::remove_all();
 
                 // 清理托管内核与 VFS 缓存
                 let bin_dir = AppConfig::managed_bin_dir();
@@ -717,6 +844,7 @@ pub fn run_daemon(minimized: bool) {
 
     let mut cfg = AppConfig::load();
     cfg.auto_start = theme::get_auto_start();
+    cfg.explorer_menu = shell_menu::is_registered();
 
     let ipc_token = generate_session_token();
     let taskbar_created_msg = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
@@ -741,6 +869,10 @@ pub fn run_daemon(minimized: bool) {
         shutting_down: AtomicBool::new(false),
         cleanup_webview_on_exit: AtomicBool::new(false),
         last_resume_heal: Mutex::new(None),
+        pending_balloon: Mutex::new(None),
+        dirty_since: Mutex::new(None),
+        last_dirty_alert: Mutex::new(None),
+        last_error_alert: Mutex::new(None),
         ipc_port,
         ipc_token,
         taskbar_created_msg,
@@ -761,6 +893,82 @@ pub fn run_daemon(minimized: bool) {
                     let cfg_cur = core_bg.config.read().clone();
                     core_bg.rclone.heal_mounts(&cfg_cur, false);
                     core_bg.sync_mgr.tick_scheduler(&cfg_cur, &core_bg.rclone);
+
+                    // 脏缓存与上传异常主动提醒（仅在启用时触发，带防打扰节流）
+                    if cfg_cur.dirty_upload_warning && core_bg.rclone.is_running() {
+                        let (in_prog, queued, errored, speed) =
+                            core_bg.rclone.dirty_upload_snapshot();
+                        let pending = in_prog + queued;
+                        let zh = i18n::is_zh(&cfg_cur.language);
+
+                        if errored > 0 {
+                            let should_alert = {
+                                let mut last = core_bg.last_error_alert.lock();
+                                let ok = last
+                                    .map(|t| t.elapsed() >= Duration::from_secs(600))
+                                    .unwrap_or(true);
+                                if ok {
+                                    *last = Some(Instant::now());
+                                }
+                                ok
+                            };
+                            if should_alert {
+                                core_bg.queue_balloon(
+                                    if zh {
+                                        "MoeClone - 云盘上传出错"
+                                    } else {
+                                        "MoeClone - Upload Error"
+                                    },
+                                    if zh {
+                                        format!("有 {errored} 个缓存文件写回云端失败，请打开 MoeClone 查看传输队列与内核日志。")
+                                    } else {
+                                        format!("{errored} cached file(s) failed to upload. Open MoeClone to check the transfer queue and logs.")
+                                    },
+                                    true,
+                                );
+                            }
+                        }
+
+                        if pending > 0 {
+                            let elapsed = {
+                                let mut ds = core_bg.dirty_since.lock();
+                                let started = ds.get_or_insert_with(Instant::now);
+                                started.elapsed()
+                            };
+                            let looks_stuck =
+                                (speed < 1.0 && elapsed >= Duration::from_secs(120))
+                                    || elapsed >= Duration::from_secs(300);
+                            if looks_stuck {
+                                let should_alert = {
+                                    let mut last = core_bg.last_dirty_alert.lock();
+                                    let ok = last
+                                        .map(|t| t.elapsed() >= Duration::from_secs(900))
+                                        .unwrap_or(true);
+                                    if ok {
+                                        *last = Some(Instant::now());
+                                    }
+                                    ok
+                                };
+                                if should_alert {
+                                    core_bg.queue_balloon(
+                                        if zh {
+                                            "MoeClone - 仍有未上传缓存"
+                                        } else {
+                                            "MoeClone - Pending Uploads"
+                                        },
+                                        if zh {
+                                            format!("当前仍有 {pending} 个修改文件尚未完成上传，请勿强制退出或直接关机。")
+                                        } else {
+                                            format!("{pending} modified file(s) are still waiting to upload. Avoid force-closing before sync completes.")
+                                        },
+                                        true,
+                                    );
+                                }
+                            }
+                        } else {
+                            *core_bg.dirty_since.lock() = None;
+                        }
+                    }
                 }
             })
             .ok();
@@ -864,6 +1072,32 @@ unsafe extern "system" fn daemon_wnd_proc(
             PostQuitMessage(0);
             return LRESULT(0);
         }
+        WM_NOTIFY_BALLOON_MSG => {
+            if let Some((title, body, is_warn)) = ctx.core.pending_balloon.lock().take() {
+                ctx.tray.show_balloon(&title, &body, is_warn);
+            }
+            return LRESULT(0);
+        }
+        WM_COPYDATA => {
+            let cds = &*(lparam.0 as *const COPYDATASTRUCT);
+            if cds.dwData == COPYDATA_SHELL_ACTION_TAG && !cds.lpData.is_null() && cds.cbData > 0 {
+                let bytes = std::slice::from_raw_parts(
+                    cds.lpData as *const u8,
+                    (cds.cbData as usize).min(4096),
+                );
+                if let Ok(text) = std::str::from_utf8(bytes) {
+                    let (action, path) = text.split_once('|').unwrap_or((text, ""));
+                    let action = action.trim().to_string();
+                    let path = path.trim().to_string();
+                    let core = ctx.core.clone();
+                    thread::spawn(move || {
+                        core.handle_shell_action(action, path);
+                    });
+                }
+                return LRESULT(1);
+            }
+            return LRESULT(0);
+        }
         WM_POWERBROADCAST => {
             if wparam.0 == PBT_APMRESUMEAUTOMATIC || wparam.0 == PBT_APMRESUMESUSPEND {
                 let should_trigger = {
@@ -908,13 +1142,33 @@ unsafe extern "system" fn daemon_wnd_proc(
                     let running = ctx.core.rclone.is_running();
 
                     // 动态更新悬停提示
-                    let tip = if running {
-                        format!(
-                            "MoeClone · 已挂载 {} 个云盘",
-                            active_ids.len()
-                        )
-                    } else {
+                    let zh = i18n::is_zh(&cfg.language);
+                    let (in_prog, queued) = ctx.core.rclone.has_dirty_uploads();
+                    let dirty = in_prog + queued;
+                    let tip = if running && dirty > 0 {
+                        if zh {
+                            format!(
+                                "MoeClone · {} 个云盘 · {} 文件待上传",
+                                active_ids.len(),
+                                dirty
+                            )
+                        } else {
+                            format!(
+                                "MoeClone · {} mounted · {} pending upload(s)",
+                                active_ids.len(),
+                                dirty
+                            )
+                        }
+                    } else if running {
+                        if zh {
+                            format!("MoeClone · 已挂载 {} 个云盘", active_ids.len())
+                        } else {
+                            format!("MoeClone · {} mount(s) active", active_ids.len())
+                        }
+                    } else if zh {
                         "MoeClone · 内核未运行".to_string()
+                    } else {
+                        "MoeClone · Engine stopped".to_string()
                     };
                     ctx.tray.update_tip(&tip);
 
@@ -966,12 +1220,24 @@ unsafe fn handle_tray_command(
         CMD_QUIT => {
             let (in_prog, queued) = ctx.core.rclone.has_dirty_uploads();
             if in_prog > 0 || queued > 0 {
-                let msg_text = format!(
-                    "当前仍有 {} 个文件正在上传或等待写回云端。\n\n强制退出可能导致最近的本地修改未同步，确定要立即卸载盘符并退出 MoeClone 吗？",
-                    in_prog + queued
-                );
+                let zh = i18n::is_zh(&cfg.language);
+                let msg_text = if zh {
+                    format!(
+                        "当前仍有 {} 个文件正在上传或等待写回云端。\n\n强制退出可能导致最近的本地修改未同步，确定要立即卸载盘符并退出 MoeClone 吗？",
+                        in_prog + queued
+                    )
+                } else {
+                    format!(
+                        "{} file(s) are still uploading or queued to write back.\n\nQuitting now may lose recent local edits. Unmount and quit MoeClone anyway?",
+                        in_prog + queued
+                    )
+                };
                 let text_w: Vec<u16> = msg_text.encode_utf16().chain(std::iter::once(0)).collect();
-                let title_w = w!("MoeClone - 存在未同步的缓存文件");
+                let title_w = if zh {
+                    w!("MoeClone - 存在未同步的缓存文件")
+                } else {
+                    w!("MoeClone - Unsynced cached files")
+                };
                 let res = MessageBoxW(
                     hwnd,
                     PCWSTR(text_w.as_ptr()),

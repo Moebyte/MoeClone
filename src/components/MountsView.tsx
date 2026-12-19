@@ -29,6 +29,7 @@ import {
   type MountRuntimeState,
   type RemoteEntry,
 } from "../types";
+import { useI18n } from "../i18n";
 
 interface Props {
   config: AppConfig;
@@ -43,6 +44,8 @@ interface Props {
   onNotify: (msg: string, isError?: boolean) => void;
   prefillRemote?: string | null;
   onClearPrefill?: () => void;
+  autoOpenTransfers?: boolean;
+  onAutoOpenTransfersHandled?: () => void;
 }
 
 const PRESET_META: Record<
@@ -120,7 +123,10 @@ export const MountsView: React.FC<Props> = ({
   onNotify,
   prefillRemote,
   onClearPrefill,
+  autoOpenTransfers,
+  onAutoOpenTransfersHandled,
 }) => {
+  const { t, lang } = useI18n();
   const [busyId, setBusyId] = useState<string | null>(null);
   const [refreshingId, setRefreshingId] = useState<string | null>(null);
   const [transfersOpen, setTransfersOpen] = useState(false);
@@ -128,6 +134,13 @@ export const MountsView: React.FC<Props> = ({
   const [draft, setDraft] = useState<MountProfile | null>(null);
   const [mountKind, setMountKind] = useState<"drive" | "folder">("drive");
   const [saving, setSaving] = useState(false);
+
+  React.useEffect(() => {
+    if (autoOpenTransfers) {
+      setTransfersOpen(true);
+      onAutoOpenTransfersHandled?.();
+    }
+  }, [autoOpenTransfers, onAutoOpenTransfersHandled]);
 
   React.useEffect(() => {
     if (prefillRemote) {
@@ -307,10 +320,7 @@ export const MountsView: React.FC<Props> = ({
           <div className="flex items-center gap-2.5">
             <AlertTriangle className="h-4 w-4 shrink-0 text-amber-500" />
             <div>
-              <span className="font-semibold">运行环境尚未就绪：</span>
-              {!overview?.rcloneExists && "未安装 rclone 内核"}
-              {!overview?.rcloneExists && !overview?.winfsp.installed && " · "}
-              {!overview?.winfsp.installed && "未检测到 WinFsp 虚拟磁盘驱动"}
+              <span className="font-semibold">{t.mounts.envBanner}</span>
             </div>
           </div>
           <button
@@ -318,7 +328,7 @@ export const MountsView: React.FC<Props> = ({
             onClick={() => onJumpTab("engine")}
             className="shrink-0 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-medium text-white hover:bg-amber-600 cursor-pointer"
           >
-            一键配置环境
+            {t.mounts.goEngine}
           </button>
         </div>
       )}
@@ -327,7 +337,7 @@ export const MountsView: React.FC<Props> = ({
       <div className="grid grid-cols-3 gap-3">
         <div className={`${cardCls} px-4 py-3`}>
           <div className="flex items-center justify-between text-xs text-zinc-500 dark:text-zinc-400">
-            <span>已挂载云盘</span>
+            <span>{t.mounts.kpiMounted}</span>
             <HardDrive className="h-3.5 w-3.5 text-blue-500" />
           </div>
           <div className="mt-1 flex items-baseline gap-1.5">
@@ -335,14 +345,14 @@ export const MountsView: React.FC<Props> = ({
               {mountedCount}
             </span>
             <span className="text-xs text-zinc-500 dark:text-zinc-400">
-              / {config.mounts.length} 项配置
+              {t.mounts.kpiProfiles(config.mounts.length)}
             </span>
           </div>
         </div>
 
         <div className={`${cardCls} px-4 py-3`}>
           <div className="flex items-center justify-between text-xs text-zinc-500 dark:text-zinc-400">
-            <span>实时传输速率</span>
+            <span>{t.mounts.kpiSpeed}</span>
             <ArrowUpDown className="h-3.5 w-3.5 text-emerald-500" />
           </div>
           <div className="mt-1 flex items-center justify-between gap-2">
@@ -352,7 +362,7 @@ export const MountsView: React.FC<Props> = ({
             <div className="inline-flex items-center gap-1 rounded-md border border-black/10 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.04] px-1.5 py-0.5 text-[11px]">
               <Gauge className="h-3 w-3 text-zinc-500" />
               <select
-                title="一键全局限速"
+                title={t.mounts.bwOff}
                 value={normalizedBwlimit}
                 onChange={(e) => void handleBwlimitChange(e.target.value)}
                 className="bg-transparent text-[11px] font-medium text-zinc-700 dark:text-zinc-200 outline-none cursor-pointer"
@@ -366,7 +376,7 @@ export const MountsView: React.FC<Props> = ({
                     value={opt.value}
                     className="bg-white dark:bg-zinc-900"
                   >
-                    {opt.label}
+                    {opt.value === "off" ? t.mounts.bwOff : opt.label}
                   </option>
                 ))}
               </select>
@@ -376,7 +386,7 @@ export const MountsView: React.FC<Props> = ({
 
         <div className={`${cardCls} px-4 py-3`}>
           <div className="flex items-center justify-between text-xs text-zinc-500 dark:text-zinc-400">
-            <span>VFS 本地缓存</span>
+            <span>{t.mounts.kpiCache}</span>
             <Database className="h-3.5 w-3.5 text-cyan-500" />
           </div>
           <div className="mt-1 flex items-baseline gap-1.5">
@@ -387,13 +397,18 @@ export const MountsView: React.FC<Props> = ({
               {(overview?.vfs.uploadsInProgress ?? 0) +
                 (overview?.vfs.uploadsQueued ?? 0) >
               0
-                ? `${
-                    (overview?.vfs.uploadsInProgress ?? 0) +
-                    (overview?.vfs.uploadsQueued ?? 0)
-                  } 待写回`
+                ? lang === "zh"
+                  ? `${
+                      (overview?.vfs.uploadsInProgress ?? 0) +
+                      (overview?.vfs.uploadsQueued ?? 0)
+                    } 待写回`
+                  : `${
+                      (overview?.vfs.uploadsInProgress ?? 0) +
+                      (overview?.vfs.uploadsQueued ?? 0)
+                    } pending`
                 : overview?.vfs.files
-                  ? `${overview.vfs.files} 文件`
-                  : "按需缓存"}
+                  ? t.mounts.kpiFiles(overview.vfs.files)
+                  : t.mounts.cacheOnDemand}
             </span>
           </div>
         </div>
@@ -409,9 +424,11 @@ export const MountsView: React.FC<Props> = ({
           >
             <span className="flex items-center gap-2">
               <Activity className="h-3.5 w-3.5 text-blue-500" />
-              实时传输队列
+              {t.mounts.drawerTitle}
               <span className="rounded-full bg-blue-500/12 px-2 py-0.5 text-[11px] font-semibold text-blue-600 dark:text-blue-400">
-                {transferring.length} 进行中
+                {lang === "zh"
+                  ? `${transferring.length} 进行中`
+                  : `${transferring.length} active`}
               </span>
             </span>
             {transfersOpen ? (
@@ -423,9 +440,20 @@ export const MountsView: React.FC<Props> = ({
 
           {(transfersOpen || transferring.length > 0) && (
             <div className="border-t border-black/[0.06] dark:border-white/[0.08] px-4 py-2.5 space-y-2.5">
+              {((overview?.vfs.uploadsInProgress ?? 0) > 0 ||
+                (overview?.vfs.uploadsQueued ?? 0) > 0 ||
+                (overview?.vfs.erroredUploads ?? 0) > 0) && (
+                <div className="rounded-lg bg-amber-500/10 px-3 py-1.5 text-[11px] font-medium text-amber-800 dark:text-amber-200">
+                  {t.mounts.drawerPending(
+                    overview?.vfs.uploadsInProgress ?? 0,
+                    overview?.vfs.uploadsQueued ?? 0,
+                    overview?.vfs.erroredUploads ?? 0,
+                  )}
+                </div>
+              )}
               {transferring.length === 0 ? (
                 <div className="py-2 text-center text-xs text-zinc-500 dark:text-zinc-400">
-                  当前没有活跃的文件上传或下载任务
+                  {t.mounts.drawerEmpty}
                 </div>
               ) : (
                 transferring.map((t, idx) => (
@@ -462,10 +490,10 @@ export const MountsView: React.FC<Props> = ({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
           <h2 className="text-base font-semibold text-zinc-900 dark:text-zinc-100">
-            本地虚拟磁盘
+            {t.mounts.sectionTitle}
           </h2>
           <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
-            断线与休眠唤醒自动恢复，支持实时限速与目录刷新
+            {t.mounts.sectionDesc}
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
@@ -474,10 +502,9 @@ export const MountsView: React.FC<Props> = ({
               type="button"
               onClick={() => setTransfersOpen((v) => !v)}
               className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-black/10 dark:border-white/10 bg-white dark:bg-zinc-900 px-2.5 py-1.5 text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
-              title="查看实时传输活动"
             >
               <Activity className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
-              传输队列
+              {t.mounts.btnTransfers}
             </button>
           )}
           {mountedCount > 0 && (
@@ -485,14 +512,13 @@ export const MountsView: React.FC<Props> = ({
               <button
                 type="button"
                 disabled={refreshingId === "__all__"}
-                onClick={() => void handleRefreshVfs(null, "全部云盘")}
+                onClick={() => void handleRefreshVfs(null, "All")}
                 className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-black/10 dark:border-white/10 bg-white dark:bg-zinc-900 px-2.5 py-1.5 text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
-                title="立即刷新全部已挂载云盘的目录缓存"
               >
                 <RefreshCw
                   className={`h-3.5 w-3.5 shrink-0 text-zinc-500 ${refreshingId === "__all__" ? "animate-spin" : ""}`}
                 />
-                刷新目录
+                {t.mounts.btnRefreshAll}
               </button>
               <button
                 type="button"
@@ -501,7 +527,7 @@ export const MountsView: React.FC<Props> = ({
                 className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-black/10 dark:border-white/10 bg-white dark:bg-zinc-900 px-2.5 py-1.5 text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-rose-500/10 hover:text-rose-600 cursor-pointer"
               >
                 <Square className="h-3 w-3 shrink-0" />
-                全部卸载
+                {t.mounts.btnUnmountAll}
               </button>
             </>
           )}
@@ -512,7 +538,7 @@ export const MountsView: React.FC<Props> = ({
             className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-3.5 py-1.5 text-xs font-medium text-white shadow-xs hover:opacity-90 cursor-pointer"
           >
             <Plus className="h-3.5 w-3.5 shrink-0" />
-            新建挂载盘
+            {t.mounts.btnAdd}
           </button>
         </div>
       </div>
@@ -526,12 +552,10 @@ export const MountsView: React.FC<Props> = ({
             <HardDrive className="h-6 w-6" />
           </div>
           <div className="mt-3 text-[15px] font-semibold text-zinc-900 dark:text-zinc-100">
-            还没有配置本地挂载盘
+            {t.mounts.emptyTitle}
           </div>
           <p className="mt-1.5 max-w-md text-[13px] text-zinc-500 dark:text-zinc-400">
-            {remotes.length === 0
-              ? "先添加一个 WebDAV / SFTP / S3 / 网盘存储源，再把它挂载为本地盘符。"
-              : "点击下方按钮，将已添加的存储源一键映射为本地盘符。"}
+            {t.mounts.emptyDesc}
           </p>
           <div className="mt-5 flex items-center gap-2.5">
             {remotes.length === 0 && (
@@ -540,7 +564,7 @@ export const MountsView: React.FC<Props> = ({
                 onClick={() => onJumpTab("remotes")}
                 className="rounded-lg border border-black/10 dark:border-white/10 px-4 py-2 text-[13px] font-medium text-zinc-700 dark:text-zinc-200 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
               >
-                去添加存储源
+                {t.mounts.goAddRemote}
               </button>
             )}
             <button
@@ -550,7 +574,7 @@ export const MountsView: React.FC<Props> = ({
               className="inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-[13px] font-medium text-white hover:opacity-90 cursor-pointer"
             >
               <Plus className="h-4 w-4" />
-              新建挂载盘
+              {t.mounts.btnAdd}
             </button>
           </div>
         </div>
@@ -622,12 +646,12 @@ export const MountsView: React.FC<Props> = ({
                             }`}
                           />
                           {isBusy
-                            ? "处理中…"
+                            ? t.mounts.statusMounting
                             : isMounted
-                              ? "已挂载"
+                              ? t.mounts.statusMounted
                               : st?.status === "error"
-                                ? "挂载失败"
-                                : "未挂载"}
+                                ? t.mounts.statusError
+                                : t.mounts.statusUnmounted}
                         </span>
                         <span
                           className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${presetInfo.badge}`}

@@ -3,6 +3,9 @@
   IfFileExists "$INSTDIR\moeclone.exe" 0 +2
     ExecWait '"$INSTDIR\moeclone.exe" --shutdown-running'
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "MoeClone"
+  DeleteRegKey HKCU "Software\Classes\Drive\shell\MoeClone"
+  DeleteRegKey HKCU "Software\Classes\Directory\shell\MoeClone"
+  DeleteRegKey HKCU "Software\Classes\Directory\Background\shell\MoeClone"
 !macroend
 
 !macro NSIS_HOOK_POSTUNINSTALL

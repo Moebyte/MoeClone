@@ -47,10 +47,16 @@ export interface SyncJobRuntimeState {
   pid: number | null;
 }
 
+export type AppLanguage = "system" | "zh_cn" | "en_us";
+
 export interface AppConfig {
   theme: "system" | "light" | "dark";
+  language: AppLanguage;
   autoStart: boolean;
   autoStartEngine: boolean;
+  explorerMenu: boolean;
+  dirtyUploadWarning: boolean;
+  onboardingCompleted: boolean;
   customRclonePath: string;
   customRcloneConfPath: string;
   cacheDir: string;
@@ -73,6 +79,7 @@ export interface SystemTheme {
 export interface LaunchContext {
   initialTab: string | null;
   autoCheckUpdate: boolean;
+  openTransfers: boolean;
 }
 
 export interface RuntimeInfo {
