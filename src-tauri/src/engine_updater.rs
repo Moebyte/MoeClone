@@ -145,6 +145,13 @@ impl EngineUpdater {
                 fs::create_dir_all(&bin_dir)
                     .map_err(|e| format!("创建内核目录失败: {e}"))?;
                 let tmp_zip = bin_dir.join("rclone-download.zip.tmp");
+                struct TempFileGuard(std::path::PathBuf);
+                impl Drop for TempFileGuard {
+                    fn drop(&mut self) {
+                        let _ = fs::remove_file(&self.0);
+                    }
+                }
+                let _tmp_guard = TempFileGuard(tmp_zip.clone());
 
                 let resp = agent
                     .get(&download_url)

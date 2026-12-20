@@ -514,6 +514,7 @@ impl SharedCore {
                 let mut cfg = self.config.write();
                 cfg.mounts.retain(|m| m.id != id);
                 cfg.save()?;
+                self.rclone.remove_profile_state(&id);
                 serde_json::to_value(cfg.clone()).map_err(|e| e.to_string())
             }
             IpcCommand::ListRemotes => {
@@ -781,6 +782,7 @@ impl SharedCore {
                 let mut cfg = self.config.write();
                 cfg.sync_jobs.retain(|j| j.id != id);
                 cfg.save()?;
+                self.sync_mgr.remove_job_state(&id);
                 serde_json::to_value(cfg.clone()).map_err(|e| e.to_string())
             }
             IpcCommand::RunSyncJob {
@@ -1124,6 +1126,7 @@ unsafe extern "system" fn daemon_wnd_proc(
         }
         WM_ENDSESSION => {
             if wparam.0 != 0 {
+                ctx.core.sync_mgr.stop_all();
                 let _ = ctx.core.rclone.stop();
             }
             return LRESULT(0);

@@ -198,12 +198,15 @@ pub fn check_winfsp() -> WinFspStatus {
             .map(|p| p.display().to_string())
     });
 
-    let winget_available = Command::new("where")
-        .arg("winget")
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false);
+    static WINGET_AVAILABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let winget_available = *WINGET_AVAILABLE.get_or_init(|| {
+        Command::new("where")
+            .arg("winget")
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false)
+    });
 
     WinFspStatus {
         installed,

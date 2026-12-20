@@ -32,13 +32,13 @@ const MAX_LOG_LINES: usize = 300;
 const QUOTA_TTL: Duration = Duration::from_secs(300);
 
 /// Windows Job Object 守护：只要主守护进程退出或崩溃，系统内核自动终止绑定的 rclone 子进程
-struct JobObjectGuard(HANDLE);
+pub(crate) struct JobObjectGuard(HANDLE);
 
 unsafe impl Send for JobObjectGuard {}
 unsafe impl Sync for JobObjectGuard {}
 
 impl JobObjectGuard {
-    fn new_kill_on_close() -> Option<Self> {
+    pub(crate) fn new_kill_on_close() -> Option<Self> {
         unsafe {
             let job = CreateJobObjectW(None, None).ok()?;
             let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
@@ -57,7 +57,7 @@ impl JobObjectGuard {
         }
     }
 
-    fn assign_child(&self, child: &Child) {
+    pub(crate) fn assign_child(&self, child: &Child) {
         let raw = child.as_raw_handle();
         unsafe {
             let _ = AssignProcessToJobObject(self.0, HANDLE(raw));
@@ -155,6 +155,12 @@ impl RcloneManager {
             quotas: Arc::new(Mutex::new(HashMap::new())),
             quota_inflight: Arc::new(Mutex::new(HashSet::new())),
         }
+    }
+
+    pub fn remove_profile_state(&self, profile_id: &str) {
+        self.mount_states.lock().remove(profile_id);
+        self.desired_mounted.lock().remove(profile_id);
+        self.quotas.lock().remove(profile_id);
     }
 
     pub fn push_log(&self, line: impl Into<String>) {
@@ -838,6 +844,10 @@ impl RcloneManager {
                     return;
                 }
             };
+            let _job = JobObjectGuard::new_kill_on_close();
+            if let Some(ref j) = _job {
+                j.assign_child(&child);
+            }
 
             let stderr_state = state_arc.clone();
             if let Some(stderr) = child.stderr.take() {
@@ -860,11 +870,14 @@ impl RcloneManager {
             }
 
             let mut full_out = String::new();
+            const MAX_OAUTH_STDOUT_BYTES: usize = 64 * 1024;
             if let Some(stdout) = child.stdout.take() {
                 let reader = BufReader::new(stdout);
                 for line in reader.lines().map_while(Result::ok) {
-                    full_out.push_str(&line);
-                    full_out.push('\n');
+                    if full_out.len() < MAX_OAUTH_STDOUT_BYTES {
+                        full_out.push_str(&line);
+                        full_out.push('\n');
+                    }
                 }
             }
 

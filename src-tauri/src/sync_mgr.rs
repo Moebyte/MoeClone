@@ -315,6 +315,11 @@ impl SyncManager {
                         return;
                     }
                 };
+                // 绑定 Job Object，防止主守护进程异常退出或关机时残留孤儿 rclone 同步进程
+                let _job = crate::rclone_mgr::JobObjectGuard::new_kill_on_close();
+                if let Some(ref j) = _job {
+                    j.assign_child(&child);
+                }
 
                 let pid = child.id();
                 pids_ref.lock().insert(job.id.clone(), pid);
@@ -381,6 +386,15 @@ impl SyncManager {
                     };
                     rclone_mgr.push_log(format!("[Sync] 「{}」{summary}", job.name));
                     if !dry_run
+                        && job.direction == "download"
+                        && job.mode == "sync"
+                        && job.backup_deleted
+                    {
+                        let clean_local = job.local_path.trim_end_matches(['\\', '/']);
+                        let bak_root = std::path::PathBuf::from(format!("{clean_local}_同步历史回收"));
+                        prune_old_backup_dirs(&bak_root, 30);
+                    }
+                    if !dry_run
                         && (copied_count > 0 || deleted_count > 0)
                         && rclone_mgr.is_running()
                     {
@@ -420,7 +434,7 @@ impl SyncManager {
         let pid_opt = self.running_pids.lock().get(job_id).copied();
         if let Some(pid) = pid_opt {
             let _ = Command::new("taskkill")
-                .args(["/PID", &pid.to_string(), "/F"])
+                .args(["/PID", &pid.to_string(), "/T", "/F"])
                 .creation_flags(CREATE_NO_WINDOW)
                 .status();
             Ok(())
@@ -433,9 +447,20 @@ impl SyncManager {
         let pids: Vec<u32> = self.running_pids.lock().values().copied().collect();
         for pid in pids {
             let _ = Command::new("taskkill")
-                .args(["/PID", &pid.to_string(), "/F"])
+                .args(["/PID", &pid.to_string(), "/T", "/F"])
                 .creation_flags(CREATE_NO_WINDOW)
                 .status();
+        }
+    }
+
+    pub fn remove_job_state(&self, job_id: &str) {
+        self.states.lock().remove(job_id);
+        self.running_pids.lock().remove(job_id);
+        self.last_interval_run.lock().remove(job_id);
+        self.last_daily_key.lock().remove(job_id);
+        let workdir = AppConfig::data_dir().join("bisync").join(job_id);
+        if workdir.exists() {
+            let _ = fs::remove_dir_all(&workdir);
         }
     }
 
@@ -513,4 +538,40 @@ fn local_date_and_hhmm() -> (String, String) {
         format!("{:04}-{:02}-{:02}", st.wYear, st.wMonth, st.wDay),
         format!("{:02}:{:02}", st.wHour, st.wMinute),
     )
+}
+
+/// 清理本地 `--backup-dir` 中超过保留天数的 `YYYYMMDD_HHMMSS` 时间戳回收目录，避免本地磁盘无界增长。
+fn prune_old_backup_dirs(root: &std::path::Path, max_age_days: u64) {
+    let Ok(entries) = fs::read_dir(root) else {
+        return;
+    };
+    let max_age = Duration::from_secs(max_age_days.saturating_mul(86_400));
+    let now = std::time::SystemTime::now();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        let bytes = name.as_bytes();
+        let is_stamp = bytes.len() == 15
+            && bytes[8] == b'_'
+            && bytes[..8].iter().all(|b| b.is_ascii_digit())
+            && bytes[9..].iter().all(|b| b.is_ascii_digit());
+        if !is_stamp {
+            continue;
+        }
+        let expired = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|mtime| now.duration_since(mtime).ok())
+            .map(|age| age > max_age)
+            .unwrap_or(false);
+        if expired {
+            let _ = fs::remove_dir_all(&path);
+        }
+    }
 }
